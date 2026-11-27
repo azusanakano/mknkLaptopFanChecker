@@ -39,13 +39,7 @@ namespace Mknk.LaptopFanChecker
 
         private Label _deviceLabel;
         private Label _sourceLabel;
-        private Label _tempValue;
-        private Label _tempDetail;
-        private Label _loadValue;
-        private Label _clockValue;
-        private Label _clockDetail;
-        private Label _fanValue;
-        private Label _fanDetail;
+        private CpuMetricCards _cpuMetricCards;
         private Label _monitorValue;
         private Label _monitorDetail;
         private Label _phaseLabel;
@@ -203,15 +197,19 @@ namespace Mknk.LaptopFanChecker
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 Location = new Point(920, 40)
             };
+            Button overlay = NewButton("最前面表示", 0, 20, 128, CardBackground, TextPrimary);
+            overlay.Click += delegate { ShowMetricOverlay(); };
             panel.Resize += delegate
             {
                 mode.Left = panel.Width - mode.Width - 8;
                 version.Left = panel.Width - version.Width - 8;
+                overlay.Left = Math.Min(mode.Left, version.Left) - overlay.Width - 16;
             };
             panel.Controls.Add(title);
             panel.Controls.Add(subtitle);
             panel.Controls.Add(mode);
             panel.Controls.Add(version);
+            panel.Controls.Add(overlay);
             return panel;
         }
 
@@ -254,26 +252,26 @@ namespace Mknk.LaptopFanChecker
 
         private Control BuildMetricCards()
         {
-            TableLayoutPanel table = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 5,
-                Padding = new Padding(0, 8, 0, 8)
-            };
-            for (int i = 0; i < 5; i++)
-                table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20));
-
-            table.Controls.Add(BuildMetricCard("CPU 温度", out _tempValue, out _tempDetail, Accent), 0, 0);
-            Label loadDetail;
-            table.Controls.Add(BuildMetricCard("CPU 負荷", out _loadValue, out loadDetail, Color.FromArgb(255, 174, 66)), 1, 0);
-            loadDetail.Text = "リアルタイム";
-            table.Controls.Add(BuildMetricCard("CPU 実働速度", out _clockValue, out _clockDetail, Color.FromArgb(110, 220, 160)), 2, 0);
-            table.Controls.Add(BuildMetricCard("CPU ファン", out _fanValue, out _fanDetail, Color.FromArgb(217, 111, 255)), 3, 0);
+            TableLayoutPanel table = NewMetricCardTable(5);
+            table.Padding = new Padding(0, 8, 0, 8);
+            _cpuMetricCards = new CpuMetricCards(table);
             table.Controls.Add(BuildMetricCard("異常発熱監視", out _monitorValue, out _monitorDetail, Green), 4, 0);
             return table;
         }
 
-        private Panel BuildMetricCard(string caption, out Label value, out Label detail, Color color)
+        private static TableLayoutPanel NewMetricCardTable(int columnCount)
+        {
+            TableLayoutPanel table = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = columnCount
+            };
+            for (int i = 0; i < columnCount; i++)
+                table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F / columnCount));
+            return table;
+        }
+
+        private static Panel BuildMetricCard(string caption, out Label value, out Label detail, Color color)
         {
             Panel card = new Panel
             {
@@ -531,6 +529,7 @@ namespace Mknk.LaptopFanChecker
         {
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.Items.Add("画面を開く", null, delegate { ShowFromTray(); });
+            menu.Items.Add("最前面表示", null, delegate { ShowMetricOverlay(); });
             menu.Items.Add("CPUファンテスト", null, delegate { ShowFromTray(); StartTestClicked(this, EventArgs.Empty); });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("終了", null, delegate { ExitApplication(); });
@@ -601,7 +600,9 @@ namespace Mknk.LaptopFanChecker
             }
             catch (Exception ex)
             {
+                _lastSnapshot = null;
                 StopForSensorLoss();
+                UpdateOverlayMetrics(null);
                 _statusLabel.Text = "センサー取得エラー: " + ex.Message;
                 return;
             }
@@ -609,6 +610,7 @@ namespace Mknk.LaptopFanChecker
             if (snapshot == null)
             {
                 StopForSensorLoss();
+                UpdateOverlayMetrics(null);
                 _statusLabel.Text = "センサー情報を取得できません。";
                 return;
             }
@@ -916,19 +918,8 @@ namespace Mknk.LaptopFanChecker
 
         private void UpdateMetrics(SensorSnapshot snapshot)
         {
-            _tempValue.Text = snapshot.TemperatureC.HasValue ? snapshot.TemperatureC.Value.ToString("0.0") + " ℃" : "—";
-            _tempDetail.Text = snapshot.TemperatureC.HasValue
-                ? snapshot.TemperatureSensorName
-                : "未検出（修復ボタンを実行）";
-            _tempValue.ForeColor = !snapshot.TemperatureC.HasValue ? TextSecondary :
-                snapshot.TemperatureC.Value >= _settings.AbsoluteAlertC ? Red :
-                snapshot.TemperatureC.Value >= _settings.SustainedAlertC ? Amber : Accent;
-
-            _loadValue.Text = snapshot.CpuLoadPercent.HasValue ? snapshot.CpuLoadPercent.Value.ToString("0") + " %" : "—";
-            _clockValue.Text = CpuClockMetrics.FormatGHz(snapshot.CpuClockGHz);
-            _clockDetail.Text = snapshot.CpuClockGHz.HasValue ? "コア平均 / リアルタイム" : "動作クロック未検出";
-            _fanValue.Text = snapshot.FanRpm.HasValue ? snapshot.FanRpm.Value.ToString("0") + " RPM" : "未特定";
-            _fanDetail.Text = snapshot.FanSensorAvailable ? snapshot.FanSensorName : "温度挙動で間接判定";
+            _cpuMetricCards.UpdateValues(snapshot, _settings);
+            UpdateOverlayMetrics(snapshot);
             _sourceLabel.Text = snapshot.SensorSource;
             UpdateMonitorCard();
         }
@@ -1136,9 +1127,15 @@ namespace Mknk.LaptopFanChecker
 
         private void ShowFromTray()
         {
+            ShowMainWindow(CloseMetricOverlay());
+        }
+
+        private void ShowMainWindow(bool keepWindowState)
+        {
             ShowInTaskbar = true;
             Show();
-            WindowState = FormWindowState.Normal;
+            if (!keepWindowState || WindowState == FormWindowState.Minimized)
+                WindowState = FormWindowState.Normal;
             Activate();
         }
 
@@ -1157,6 +1154,7 @@ namespace Mknk.LaptopFanChecker
                 return;
             }
             _timer.Stop();
+            CloseMetricOverlay();
             _stress.Dispose();
             _closing = true;
             _memoryPressureMonitor.Dispose();
