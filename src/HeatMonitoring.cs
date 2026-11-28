@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -25,6 +26,8 @@ namespace Mknk.LaptopFanChecker
         public int RepeatSuppressionMinutes { get; set; }
         public bool HeatMonitoringEnabled { get; set; }
         public bool ShowWindowOnCriticalAlert { get; set; }
+        public bool MetricOverlayEnabled { get; set; }
+        public Point? MetricOverlayLocation { get; set; }
         public bool SmartBoostEnabled { get; set; }
         public DateTime? LastSmartBoostAttemptUtc { get; set; }
 
@@ -95,6 +98,16 @@ namespace Mknk.LaptopFanChecker
                     else if (key == "RepeatSuppressionMinutes" && Int32.TryParse(value, out integer)) settings.RepeatSuppressionMinutes = Clamp(integer, 1, 120);
                     else if (key == "HeatMonitoringEnabled" && Boolean.TryParse(value, out flag)) settings.HeatMonitoringEnabled = flag;
                     else if (key == "ShowWindowOnCriticalAlert" && Boolean.TryParse(value, out flag)) settings.ShowWindowOnCriticalAlert = flag;
+                    else if (key == "MetricOverlayEnabled" && Boolean.TryParse(value, out flag)) settings.MetricOverlayEnabled = flag;
+                    else if (key == "MetricOverlayLocation")
+                    {
+                        string[] coordinates = value.Split(',');
+                        int x, y;
+                        if (coordinates.Length == 2 &&
+                            Int32.TryParse(coordinates[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out x) &&
+                            Int32.TryParse(coordinates[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out y))
+                            settings.MetricOverlayLocation = new Point(x, y);
+                    }
                     else if (key == "SmartBoostEnabled" && Boolean.TryParse(value, out flag)) settings.SmartBoostEnabled = flag;
                     else if (key == "LastSmartBoostAttemptUtc" && DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out instant)) settings.LastSmartBoostAttemptUtc = instant.ToUniversalTime();
                 }
@@ -125,6 +138,12 @@ namespace Mknk.LaptopFanChecker
             Append(builder, "RepeatSuppressionMinutes", RepeatSuppressionMinutes);
             Append(builder, "HeatMonitoringEnabled", HeatMonitoringEnabled);
             Append(builder, "ShowWindowOnCriticalAlert", ShowWindowOnCriticalAlert);
+            Append(builder, "MetricOverlayEnabled", MetricOverlayEnabled);
+            if (MetricOverlayLocation.HasValue)
+            {
+                Point location = MetricOverlayLocation.Value;
+                Append(builder, "MetricOverlayLocation", String.Format(CultureInfo.InvariantCulture, "{0},{1}", location.X, location.Y));
+            }
             Append(builder, "SmartBoostEnabled", SmartBoostEnabled);
             if (LastSmartBoostAttemptUtc.HasValue)
                 Append(builder, "LastSmartBoostAttemptUtc", LastSmartBoostAttemptUtc.Value.ToString("o", CultureInfo.InvariantCulture));

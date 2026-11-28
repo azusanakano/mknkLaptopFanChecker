@@ -530,7 +530,7 @@ namespace Mknk.LaptopFanChecker
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.Items.Add("画面を開く", null, delegate { ShowFromTray(); });
             menu.Items.Add("最前面表示", null, delegate { ShowMetricOverlay(); });
-            menu.Items.Add("CPUファンテスト", null, delegate { ShowFromTray(); StartTestClicked(this, EventArgs.Empty); });
+            menu.Items.Add("CPUファンテスト", null, delegate { ShowFromTray(rememberMode: false); StartTestClicked(this, EventArgs.Empty); });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("終了", null, delegate { ExitApplication(); });
             NotifyIcon icon = new NotifyIcon
@@ -570,14 +570,21 @@ namespace Mknk.LaptopFanChecker
                     MessageBoxIcon.Warning);
             }
 
+            bool restoreMetricOverlay = _settings.MetricOverlayEnabled;
+            if (restoreMetricOverlay)
+                ShowMetricOverlay();
+
             _timer.Start();
             TimerTick(this, EventArgs.Empty);
             if (_startupMonitorMode)
             {
                 BeginInvoke(new Action(delegate
                 {
-                    WindowState = FormWindowState.Minimized;
-                    MinimizeToTray(false);
+                    if (!restoreMetricOverlay)
+                    {
+                        WindowState = FormWindowState.Minimized;
+                        MinimizeToTray(false);
+                    }
                     bool temperatureAvailable = _lastSnapshot != null && _lastSnapshot.TemperatureC.HasValue;
                     _trayIcon.ShowBalloonTip(
                         5000,
@@ -876,7 +883,7 @@ namespace Mknk.LaptopFanChecker
             _trayIcon.ShowBalloonTip(10000, alert.Title, alert.Message, alert.Critical ? ToolTipIcon.Error : ToolTipIcon.Warning);
             SetResultDisplay(alert.Critical ? VerdictLevel.Suspect : VerdictLevel.Caution, alert.Title, alert.Message, "検知ログ: " + (String.IsNullOrWhiteSpace(path) ? "保存できませんでした" : path));
             if (alert.Critical && _settings.ShowWindowOnCriticalAlert)
-                ShowFromTray();
+                ShowFromTray(rememberMode: false);
         }
 
         private void StartupCheckChanged(object sender, EventArgs e)
@@ -1125,9 +1132,11 @@ namespace Mknk.LaptopFanChecker
             catch (Exception ex) { _statusLabel.Text = "設定保存エラー: " + ex.Message; return false; }
         }
 
-        private void ShowFromTray()
+        private void ShowFromTray(bool rememberMode = true)
         {
             ShowMainWindow(CloseMetricOverlay());
+            if (rememberMode)
+                RememberMetricOverlay(false);
         }
 
         private void ShowMainWindow(bool keepWindowState)

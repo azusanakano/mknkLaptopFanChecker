@@ -7,7 +7,6 @@ namespace Mknk.LaptopFanChecker
     public sealed partial class MainForm
     {
         private MetricOverlayForm _metricOverlay;
-        private Point? _metricOverlayLocation;
 
         private void ShowMetricOverlay()
         {
@@ -17,13 +16,31 @@ namespace Mknk.LaptopFanChecker
                 return;
             }
 
-            Screen screen = _metricOverlayLocation.HasValue ? Screen.FromPoint(_metricOverlayLocation.Value) :
+            Point? savedLocation = _settings.MetricOverlayLocation;
+            Screen screen = savedLocation.HasValue ? Screen.FromPoint(savedLocation.Value) :
                 Visible ? Screen.FromControl(this) : Screen.FromPoint(Cursor.Position);
-            _metricOverlay = new MetricOverlayForm(Font, screen.WorkingArea, _metricOverlayLocation);
+            _metricOverlay = new MetricOverlayForm(Font, screen.WorkingArea, savedLocation);
             _metricOverlay.Cards.UpdateValues(_lastSnapshot, _settings);
             _metricOverlay.FormClosed += OnMetricOverlayClosed;
+            _metricOverlay.MouseUp += delegate(object sender, MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left)
+                    RememberMetricOverlay(true, ((Form)sender).Location);
+            };
             _metricOverlay.Show();
             Hide();
+            RememberMetricOverlay(true, _metricOverlay.Location);
+        }
+
+        private void RememberMetricOverlay(bool enabled, Point? location = null)
+        {
+            location = location ?? _settings.MetricOverlayLocation;
+            if (_settings.MetricOverlayEnabled == enabled && _settings.MetricOverlayLocation == location)
+                return;
+
+            _settings.MetricOverlayEnabled = enabled;
+            _settings.MetricOverlayLocation = location;
+            SaveSettingsSafely();
         }
 
         private void UpdateOverlayMetrics(SensorSnapshot snapshot)
@@ -46,13 +63,17 @@ namespace Mknk.LaptopFanChecker
         private void OnMetricOverlayClosed(object sender, FormClosedEventArgs e)
         {
             Form overlay = (Form)sender;
-            _metricOverlayLocation = overlay.Location;
             if (_metricOverlay == overlay)
             {
                 _metricOverlay = null;
                 if (e.CloseReason == CloseReason.UserClosing)
+                {
                     ShowMainWindow(true);
+                    RememberMetricOverlay(false, overlay.Location);
+                    return;
+                }
             }
+            RememberMetricOverlay(_settings.MetricOverlayEnabled, overlay.Location);
         }
 
         private sealed class CpuMetricCards

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using Mknk.LaptopFanChecker;
 
@@ -28,6 +29,7 @@ internal static class EvaluatorTests
             SmartBoostTests.Run(Assert);
             CoolingCompatibilityTests.Run(Assert);
             DesktopCoolingEvaluation();
+            MetricOverlaySettingsRoundTrip();
             StartupRunCommandUsesNativeLauncher();
             StartupTaskUsesElevatedManagedMonitor();
             MissingTemperatureDriverDiagnostics();
@@ -211,6 +213,37 @@ internal static class EvaluatorTests
         Assert(!CpuClockMetrics.SelectGHz(new[] { Clock("Bus Speed", 100), Clock("Core #1 (Effective)", 500) }).HasValue &&
             !CpuClockMetrics.SelectGHz(new SensorRecord[0]).HasValue, "missing core clock remains unavailable");
         Assert(CpuClockMetrics.FormatGHz(0.8) == "0.80 GHz" && CpuClockMetrics.FormatGHz(null) == "取得不可", "live speed GHz formatting");
+    }
+
+    private static void MetricOverlaySettingsRoundTrip()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "metric-overlay-" + Guid.NewGuid().ToString("N") + ".ini");
+        try
+        {
+            File.WriteAllText(path, "AbsoluteAlertC=95\r\n");
+            AppSettings settings = AppSettings.Load(path);
+            Assert(!settings.MetricOverlayEnabled && !settings.MetricOverlayLocation.HasValue && settings.AbsoluteAlertC == 95,
+                "legacy settings default to the normal window without a saved overlay position");
+
+            Point position = new Point(-320, 160);
+            settings.MetricOverlayEnabled = true;
+            settings.MetricOverlayLocation = position;
+            settings.Save(path);
+            AppSettings restored = AppSettings.Load(path);
+            Assert(restored.MetricOverlayEnabled && restored.AbsoluteAlertC == 95, "overlay preference and existing setting survive saving");
+            Assert(restored.MetricOverlayLocation == position, "overlay position with a negative monitor coordinate survives saving");
+
+            restored.MetricOverlayEnabled = false;
+            restored.Save(path);
+            AppSettings normal = AppSettings.Load(path);
+            Assert(!normal.MetricOverlayEnabled && normal.MetricOverlayLocation == position, "returning to normal keeps the overlay position");
+
+            File.WriteAllText(path, "MetricOverlayEnabled=True\r\nMetricOverlayLocation=-320,invalid\r\n");
+            AppSettings invalidPosition = AppSettings.Load(path);
+            Assert(invalidPosition.MetricOverlayEnabled && !invalidPosition.MetricOverlayLocation.HasValue,
+                "an invalid overlay position leaves the chosen display mode intact");
+        }
+        finally { File.Delete(path); }
     }
 
     private static SensorRecord Clock(string name, double? mhz)
