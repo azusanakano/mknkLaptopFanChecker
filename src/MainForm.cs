@@ -360,9 +360,23 @@ namespace Mknk.LaptopFanChecker
             }
         }
 
+        private string ReadSensorReport()
+        {
+            try
+            {
+                string report = _reader.GetRawSensorReport();
+                if (!String.IsNullOrWhiteSpace(report)) return report;
+            }
+            catch (Exception)
+            {
+                // Diagnostic details are optional. Keep the measured data and verdict available.
+            }
+            return SensorDiagnostics.ReportUnavailable;
+        }
+
         private void ShowSensorList()
         {
-            string report = _reader.GetRawSensorReport();
+            string report = ReadSensorReport();
             using (Form dialog = new Form
             {
                 Text = "検出センサー一覧",

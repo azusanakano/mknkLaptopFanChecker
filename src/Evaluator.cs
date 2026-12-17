@@ -19,6 +19,14 @@ namespace Mknk.LaptopFanChecker
             result.SafetyCutoffC = safetyCutoffC;
             result.CompletedAllPhases = finalPhase == TestPhase.Complete;
 
+            if (finalPhase == TestPhase.SensorChanged)
+            {
+                SetUnknown(result, "検査停止：温度の取得元が変わりました",
+                    "CPU直結温度とACPI温度が切り替わったため、温度差を比較できません。");
+                result.RecommendedAction = "温度の取得元が安定してから、最初から再検査してください。";
+                return result;
+            }
+
             if (finalPhase == TestPhase.SensorLost)
             {
                 SetUnknown(result, "検査停止：温度センサーを取得できません", "安全にCPU温度を監視できなくなったため、負荷を停止しました。");

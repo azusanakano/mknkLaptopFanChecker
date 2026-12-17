@@ -6,7 +6,7 @@ namespace Mknk.LaptopFanChecker
     // One run owns its settings and samples even after the controls are re-enabled.
     internal sealed class FanTestSession
     {
-        private readonly bool _requireDirectTemperature;
+        private readonly bool _startedWithDirectTemperature;
         private readonly int _idleSeconds;
         private readonly int _cooldownSeconds;
         private readonly double _safetyCutoffC;
@@ -26,7 +26,7 @@ namespace Mknk.LaptopFanChecker
 
         public FanTestSession(SensorSnapshot initial, TestDurations durations, int loadPercent, double safetyCutoffC)
         {
-            _requireDirectTemperature = initial != null && initial.TemperatureIsCpuDirect;
+            _startedWithDirectTemperature = initial != null && initial.TemperatureIsCpuDirect;
             _idleSeconds = durations.IdleSeconds;
             _cooldownSeconds = durations.CooldownSeconds;
             TotalSeconds = durations.TotalSeconds;
@@ -41,19 +41,34 @@ namespace Mknk.LaptopFanChecker
         public void Record(SensorSnapshot snapshot, double elapsedSeconds)
         {
             if (!IsActive) return;
-            if (snapshot == null || !snapshot.HasUsableTemperature ||
-                (_requireDirectTemperature && !snapshot.TemperatureIsCpuDirect))
+            if (snapshot == null || !snapshot.HasUsableTemperature)
             {
                 Phase = TestPhase.SensorLost;
                 return;
             }
 
-            // Record the triggering sample before deciding whether another phase can start.
-            _samples.Add(snapshot.ToSample(Phase, elapsedSeconds));
-            double timeInPhase = elapsedSeconds - _phaseStarted;
+            // CPU and ACPI readings are not comparable. A hot reading still triggers protection.
+            bool changed = snapshot.TemperatureIsCpuDirect != _startedWithDirectTemperature;
             if (snapshot.TemperatureC >= _safetyCutoffC)
+            {
+                _samples.Add(snapshot.ToSample(changed ? TestPhase.SafetyStop : Phase, elapsedSeconds));
                 Phase = TestPhase.SafetyStop;
-            else if (Phase == TestPhase.Idle && timeInPhase >= _idleSeconds)
+                return;
+            }
+            if (changed)
+            {
+                Phase = TestPhase.SensorChanged;
+                return;
+            }
+
+            _samples.Add(snapshot.ToSample(Phase, elapsedSeconds));
+            AdvancePhase(elapsedSeconds);
+        }
+
+        private void AdvancePhase(double elapsedSeconds)
+        {
+            double timeInPhase = elapsedSeconds - _phaseStarted;
+            if (Phase == TestPhase.Idle && timeInPhase >= _idleSeconds)
                 Phase = TestPhase.Load;
             else if (Phase == TestPhase.Load && timeInPhase >= LoadSeconds)
                 Phase = TestPhase.Cooldown;

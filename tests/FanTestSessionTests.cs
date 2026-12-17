@@ -46,13 +46,14 @@ internal static class FanTestSessionTests
         assert(run.Evaluate(false, true, 8).RecommendedAction == run.Evaluate(false, true, 4).RecommendedAction,
             "partial CPU coverage preserves the abnormal noise recommendation");
 
+        CheckTemperatureSources(assert);
         foreach (SensorSnapshot invalid in new[] { null, Reading(null), Reading(Double.NaN), Reading(Double.PositiveInfinity),
-            Reading(0), Reading(-1), Reading(60, false) })
+            Reading(0), Reading(-1) })
         {
             var lost = new FanTestSession(Reading(50), TestDurations.Quick(), 80, 92);
             lost.Record(invalid, 10);
             assert(lost.Phase == TestPhase.SensorLost && lost.Samples.Count == 1 &&
-                lost.Evaluate(false, false, 8).Level == VerdictLevel.Unknown, "invalid or downgraded temperature stops before load");
+                lost.Evaluate(false, false, 8).Level == VerdictLevel.Unknown, "invalid temperature stops before load");
         }
         foreach (int at in new[] { 0, 10, 40, 70 })
         {
@@ -68,5 +69,49 @@ internal static class FanTestSessionTests
         var aborted = stopped.Evaluate(false, false, 8);
         assert(stopped.Phase == TestPhase.Aborted && !aborted.CompletedAllPhases && aborted.SafetyCutoffC == 85 &&
             !aborted.Limitation.Contains("負荷対象"), "new run cannot inherit parameters or worker counts");
+    }
+
+    private static void CheckTemperatureSources(Action<bool, string> assert)
+    {
+        var mixed = new FanTestSession(Reading(50, false), TestDurations.Quick(), 80, 92);
+        for (int i = 1; i <= 70; i++)
+        {
+            bool onCpu = i > 10 && i <= 40;
+            mixed.Record(Reading(onCpu ? 84 : 50, onCpu), i);
+        }
+        var result = mixed.Evaluate(true, false, 8);
+        assert(result.Level == VerdictLevel.Unknown && !result.CooldownDropC.HasValue,
+            "ACPI / CPU / ACPI must not certify a 34 C cooling drop: " + result.Verdict);
+
+        foreach (bool direct in new[] { false, true })
+        {
+            foreach (int at in new[] { 10, 11, 40, 41, 70 })
+            {
+                var run = new FanTestSession(Reading(50, direct), TestDurations.Quick(), 80, 92);
+                for (int i = 1; i < at; i++) run.Record(Reading(60, direct), i);
+                run.Record(Reading(70, !direct), at);
+                var changed = run.Evaluate(false, true, 8);
+                assert(run.Phase == TestPhase.SensorChanged && !run.IsActive && run.Samples.Count == at && changed.Level == VerdictLevel.Unknown &&
+                    changed.Verdict.Contains("取得元") && ReportWriter.PhaseName(run.Phase).Contains("変更"),
+                    "stop before mixing sources at " + at + " (direct=" + direct + ")");
+            }
+            var hot = new FanTestSession(Reading(50, direct), TestDurations.Quick(), 80, 92);
+            hot.Record(Reading(55, direct), 10);
+            hot.Record(Reading(92, !direct), 11);
+            var safety = hot.Evaluate(false, false, 8);
+            assert(hot.Phase == TestPhase.SafetyStop && safety.Level == VerdictLevel.Suspect &&
+                safety.MaximumTemperatureC == 92 && hot.Samples[2].Phase == TestPhase.SafetyStop,
+                "keep a hot reading from a different source for protection only");
+
+            var stable = new FanTestSession(Reading(50, direct), TestDurations.Quick(), 80, 92);
+            for (int i = 1; i <= 70; i++)
+            {
+                var sample = Reading(i > 10 && i <= 40 ? 84 : 50, direct);
+                sample.TemperatureSensorName = direct ? "Core " + (i % 2) : "ACPI";
+                stable.Record(sample, i);
+            }
+            assert(stable.Phase == TestPhase.Complete && stable.Evaluate(false, false, 8).Level == VerdictLevel.Normal,
+                "consistent ACPI or alternating hottest CPU cores may complete");
+        }
     }
 }

@@ -41,11 +41,13 @@ namespace Mknk.LaptopFanChecker
 
         public void SelectFan(IList<SensorRecord> records, SensorSnapshot snapshot)
         {
-            List<SensorRecord> candidates = records.Where(r => Is(r.SensorType, "Fan") && IsCpuFan(r)).OrderBy(r => r.SensorKey, StringComparer.Ordinal).ToList();
-            if (_fanKey == null && candidates.Count > 0)
-                _fanKey = candidates[0].SensorKey;
-            SensorRecord selected = candidates.FirstOrDefault(r => r.SensorKey == _fanKey);
-            if (selected == null || !Valid(selected.Value, 0, 30000)) return;
+            // Lock only after a valid reading (including zero). Later gaps must not switch fans.
+            var candidates = records.Where(r => Is(r.SensorType, "Fan") && Valid(r.Value, 0, 30000) && IsCpuFan(r));
+            SensorRecord selected = _fanKey == null
+                ? candidates.OrderBy(r => r.SensorKey, StringComparer.Ordinal).FirstOrDefault()
+                : candidates.FirstOrDefault(r => r.SensorKey == _fanKey);
+            if (selected == null) return;
+            _fanKey = selected.SensorKey;
             snapshot.FanSensorAvailable = true;
             snapshot.FanRpm = selected.Value;
             snapshot.FanSensorName = selected.SensorName + " / " + selected.HardwareName;

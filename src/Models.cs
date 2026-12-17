@@ -13,7 +13,8 @@ namespace Mknk.LaptopFanChecker
         Complete,
         Aborted,
         SafetyStop,
-        SensorLost
+        SensorLost,
+        SensorChanged
     }
 
     public enum VerdictLevel

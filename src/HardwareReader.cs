@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Linq;
 using System.Management;
 using System.Runtime.InteropServices;
-using System.Text;
 using LibreHardwareMonitor.Hardware;
 
 namespace Mknk.LaptopFanChecker
@@ -78,6 +77,8 @@ namespace Mknk.LaptopFanChecker
         {
             lock (_sync)
             {
+                // A failed read must not present the preceding snapshot as current.
+                _lastReading = null;
                 SensorSnapshot snapshot = new SensorSnapshot();
                 Version installedDriver = SensorDriverManager.InstalledVersion();
                 snapshot.LowLevelDriverInstalled = installedDriver != null;
@@ -103,7 +104,6 @@ namespace Mknk.LaptopFanChecker
                         snapshot.Error = AppendError(snapshot.Error, "センサー更新: " + ex.Message);
                     }
                 }
-                _lastRecords = records;
 
                 CoolingSensorSelection.SelectTemperature(records, snapshot);
                 CoolingSensorSelection.SelectCpuLoad(records, snapshot);
@@ -143,6 +143,7 @@ namespace Mknk.LaptopFanChecker
                 if (!snapshot.CpuLoadPercent.HasValue)
                     snapshot.CpuLoadPercent = ReadWmiCpuLoad();
 
+                _lastRecords = records;
                 _lastReading = snapshot;
                 return snapshot;
             }
@@ -152,47 +153,8 @@ namespace Mknk.LaptopFanChecker
         {
             lock (_sync)
             {
-                StringBuilder builder = new StringBuilder();
-                builder.AppendLine("ネコシステム社 CPUファンチェッカー - センサー一覧");
-                builder.AppendLine("取得日時: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
-                builder.AppendLine("PC: " + Profile.DisplayName);
-                builder.AppendLine("CPU: " + Profile.CpuName);
-                builder.AppendLine("CPU構成（Windows）: " + Profile.CpuTopologyText);
-                builder.AppendLine("CPU基本速度（Windows ProcessorInformation）: " + Profile.CpuBaseSpeedText);
-                builder.AppendLine("CPU実働速度（コア平均）: " + CpuClockMetrics.FormatGHz(_lastReading == null ? null : _lastReading.CpuClockGHz));
-                if (_lastReading != null)
-                {
-                    builder.AppendLine("Windows 電源モード: " + PowerMetrics.FormatMode(_lastReading.PowerMode));
-                    builder.AppendLine("動的PL1（Intel MMIO）: " + PowerMetrics.FormatWatts(_lastReading.DynamicPl1W));
-                    builder.AppendLine("CPU消費電力（CPU Package）: " + PowerMetrics.FormatWatts(_lastReading.CpuPackagePowerW));
-                }
-                Version installedDriver = SensorDriverManager.InstalledVersion();
-                builder.AppendLine("管理者権限: " + (SensorDriverManager.IsProcessElevated() ? "あり" : "なし"));
-                builder.AppendLine("PawnIO必要版: " + SensorDriverManager.MinimumSupportedVersion);
-                builder.AppendLine("PawnIO導入版: " + (installedDriver == null ? "未導入" : installedDriver.ToString()));
-                builder.AppendLine("PawnIO接続: " + (SensorDriverManager.IsLoaded() ? "成功" : "失敗"));
-                if (_lastReading != null && !String.IsNullOrWhiteSpace(_lastReading.TemperatureFailureReason))
-                    builder.AppendLine("温度取得診断: " + _lastReading.TemperatureFailureReason);
-                if (!String.IsNullOrWhiteSpace(_openError))
-                    builder.AppendLine("初期化メモ: " + _openError);
-                builder.AppendLine();
-
-                if (_lastRecords.Count == 0)
-                {
-                    builder.AppendLine("LibreHardwareMonitorのセンサーは検出されませんでした。");
-                    builder.AppendLine("管理者権限、BIOS/EC対応、他の監視ソフトとの競合を確認してください。");
-                }
-                else
-                {
-                    foreach (SensorRecord record in _lastRecords.OrderBy(r => r.Path).ThenBy(r => r.SensorType).ThenBy(r => r.SensorName))
-                    {
-                        builder.Append(record.Path).Append(" | ")
-                            .Append(record.SensorType).Append(" | ")
-                            .Append(record.SensorName).Append(" = ")
-                            .AppendLine(record.Value.HasValue ? record.Value.Value.ToString("0.###", CultureInfo.InvariantCulture) : "null");
-                    }
-                }
-                return builder.ToString();
+                return SensorDiagnostics.BuildReport(Profile, _lastReading, _lastRecords,
+                    SensorDriverManager.MinimumSupportedVersion, _openError);
             }
         }
 

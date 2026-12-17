@@ -43,7 +43,9 @@ internal static class EvaluatorTests
             StartupRunCommandUsesNativeLauncher();
             StartupTaskUsesElevatedManagedMonitor();
             MissingTemperatureDriverDiagnostics();
+            ReportUsesLastReading();
             ReportFilesAreGenerated();
+            ReportPairFailure();
             Console.WriteLine("PASS: " + _passed + " tests");
             return 0;
         }
@@ -318,6 +320,35 @@ internal static class EvaluatorTests
         Assert(alert != null && alert.Kind == HeatAlertKind.RapidRise, "rapid rise alert");
     }
 
+    private static void ReportUsesLastReading()
+    {
+        var profile = new SystemProfile { CpuName = "Test CPU" };
+        var required = new Version(2, 2, 0, 0);
+        var reading = new SensorSnapshot {
+            Timestamp = new DateTime(2026, 2, 3, 4, 5, 6), CpuClockGHz = 2.5, CpuPackagePowerW = 17,
+            LowLevelDriverVersion = "2.3.0.0", LowLevelDriverLoaded = true, ProcessElevated = true
+        };
+        var records = new[] {
+            new SensorRecord { Path = "EC", SensorType = "Fan", SensorName = "Fan", Value = null },
+            new SensorRecord { Path = "CPU", SensorType = "Temperature", SensorName = "Package", Value = 62.25 }
+        };
+        string text = SensorDiagnostics.BuildReport(profile, reading, records, required, "");
+        Assert(text.Contains("2026-02-03 04:05:06") && text.Contains("Test CPU") && text.Contains("2.50 GHz") &&
+            text.Contains("17.0 W"), "sensor list uses the reading time, clock and package power");
+        Assert(text.Contains("管理者権限: あり") && text.Contains("PawnIO必要版: 2.2.0.0") &&
+            text.Contains("PawnIO導入版: 2.3.0.0") && text.Contains("PawnIO接続: 成功"),
+            "sensor list uses captured driver details without probing the machine again");
+        Assert(text.Contains("Package = 62.25") && text.Contains("Fan = null") &&
+            text.IndexOf("Package = 62.25", StringComparison.Ordinal) < text.IndexOf("Fan = null", StringComparison.Ordinal),
+            "ordered raw sensor list preserves missing readings");
+        Assert(SensorDiagnostics.BuildReport(profile, null, records, required, "") == SensorDiagnostics.ReportUnavailable,
+            "a failed read cannot expose old sensor values");
+        reading.TemperatureFailureReason = "temperature absent";
+        string empty = SensorDiagnostics.BuildReport(profile, reading, new SensorRecord[0], required, "open failed");
+        Assert(empty.Contains("temperature absent") && empty.Contains("open failed") && empty.Contains("検出されません"),
+            "empty sensor lists retain failure details");
+    }
+
     private static void ReportFilesAreGenerated()
     {
         List<TelemetrySample> samples = BuildTest(true, 49, 80, 55, 400, 3200);
@@ -352,6 +383,56 @@ internal static class EvaluatorTests
             File.Delete(saved.HtmlPath);
             File.Delete(saved.CsvPath);
             if (second != null) { File.Delete(second.HtmlPath); File.Delete(second.CsvPath); }
+        }
+    }
+
+    private static void ReportPairFailure()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "FanReport-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string stem = Path.Combine(directory, "test");
+        try
+        {
+            // Existing single files reserve their whole pair, even when the other half is absent.
+            File.WriteAllText(stem + ".html", "existing HTML");
+            File.WriteAllText(stem + "_2.csv", "existing CSV");
+            foreach (bool failCsv in new[] { false, true })
+            {
+                var failure = new IOException("simulated write failure");
+                bool caught = false;
+                try
+                {
+                    ReportWriter.WritePair(stem,
+                        csv => { csv.Write("first row"); if (failCsv) throw failure; },
+                        (html, path) => { html.Write("first line"); throw failure; });
+                }
+                catch (IOException error) { caught = error == failure; }
+                Assert(caught, "report preserves the original write failure");
+                Assert(Directory.GetFiles(directory).Length == 2, "failed report leaves no partial HTML or CSV");
+            }
+            string blocked = stem + "_3.html";
+            Directory.CreateDirectory(blocked);
+            try
+            {
+                bool denied = false;
+                try { ReportWriter.WritePair(stem, csv => csv.Write("row"), (html, path) => html.Write(path)); }
+                catch (UnauthorizedAccessException) { denied = true; }
+                catch (IOException) { denied = true; }
+                Assert(denied && Directory.Exists(blocked) && !File.Exists(stem + "_3.csv"),
+                    "if the second file cannot be created only the first reservation is removed");
+            }
+            finally { Directory.Delete(blocked); }
+            SavedReport saved = ReportWriter.WritePair(stem, csv => csv.Write("row"), (html, path) => html.Write(path));
+            Assert(saved.CsvPath == stem + "_3.csv" && saved.HtmlPath == stem + "_3.html" &&
+                File.ReadAllText(saved.HtmlPath) == saved.CsvPath && File.ReadAllText(saved.CsvPath) == "row",
+                "retry uses the first unused pair and matching CSV reference");
+            Assert(File.ReadAllText(stem + ".html") == "existing HTML" && File.ReadAllText(stem + "_2.csv") == "existing CSV",
+                "failed attempts and retries preserve existing reports");
+        }
+        finally
+        {
+            foreach (string path in Directory.GetFiles(directory)) File.Delete(path);
+            Directory.Delete(directory);
         }
     }
 

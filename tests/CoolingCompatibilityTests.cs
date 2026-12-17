@@ -20,6 +20,7 @@ internal static class CoolingCompatibilityTests
         snapshot = new SensorSnapshot();
         selector.SelectFan(new[] { second }, snapshot);
         assert(!snapshot.FanSensorAvailable, "sensor loss does not silently switch fans");
+        CheckFanSelection(assert);
         snapshot = new SensorSnapshot();
         CoolingSensorSelection.SelectTemperature(new[] { Sensor("CPU Package", "Temperature", 60, "Cpu", "cpu0"), Sensor("Core Max", "Temperature", 105, "Cpu", "cpu1") }, snapshot);
         assert(snapshot.TemperatureC == 105, "hottest socket wins over temperature label priority");
@@ -63,6 +64,43 @@ internal static class CoolingCompatibilityTests
             !PowerMetrics.Preflight(WindowsPowerMode.Balanced, 25).Contains("制限"), "low PL1 warning independent of power mode");
         assert(PowerMetrics.Preflight(null, null).Contains("取得不可") &&
             !PowerMetrics.Preflight(null, null).Contains("バランス"), "unknown power mode is not assumed balanced");
+    }
+
+    private static void CheckFanSelection(Action<bool, string> assert)
+    {
+        var selection = new CoolingSensorSelection();
+        var first = Sensor("CPU Fan", "Fan", 0);
+        var second = Sensor("CPU Optional Fan", "Fan", 1350);
+        var control = Sensor("CPU Optional Fan", "Control", 38);
+        foreach (double? value in new double?[] { null, Double.NaN, Double.PositiveInfinity, -1, 30001 })
+        {
+            selection.Reset();
+            first.Value = value;
+            var snapshot = new SensorSnapshot();
+            selection.SelectFan(new[] { first, second, control }, snapshot);
+            assert(snapshot.FanSensorAvailable && snapshot.FanRpm == 1350 && snapshot.FanControlPercent == 38,
+                "an invalid first fan must not hide a usable CPU fan and its control: " + value);
+        }
+        first.Value = 0;
+        var locked = new SensorSnapshot();
+        selection.SelectFan(new[] { first, second }, locked);
+        assert(locked.FanRpm == 1350, "keep the chosen fan when the first candidate recovers");
+        second.Value = null;
+        var gap = new SensorSnapshot();
+        selection.SelectFan(new[] { first, second, control }, gap);
+        assert(!gap.FanSensorAvailable && !gap.FanRpm.HasValue && !gap.FanControlPercent.HasValue,
+            "a missing value on the chosen fan leaves a gap");
+        selection.Reset();
+        second.Value = 30000;
+        var zero = new SensorSnapshot();
+        selection.SelectFan(new[] { second, first }, zero);
+        assert(zero.FanSensorAvailable && zero.FanRpm == 0, "an actual zero is valid and sort order is stable");
+        selection.Reset();
+        first.Value = null;
+        selection.SelectFan(new[] { first }, new SensorSnapshot());
+        var recovered = new SensorSnapshot();
+        selection.SelectFan(new[] { second }, recovered);
+        assert(recovered.FanRpm == 30000, "an empty first reading does not lock selection");
     }
 
     private static SensorRecord Sensor(string name, string type, double value, string hardware = "SuperIO", string id = "board0")

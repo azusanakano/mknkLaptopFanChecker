@@ -11,6 +11,7 @@ namespace Mknk.LaptopFanChecker
         private readonly Stopwatch _testClock = new Stopwatch();
         private FanTestSession _test;
         private EvaluationResult _evaluation;
+        private string _testSensorReport;
         private bool _startingTest;
 
         private bool IsTestActive()
@@ -91,6 +92,7 @@ namespace Mknk.LaptopFanChecker
             _testClock.Restart();
             _monitoring.ResetHeatHistory();
             _evaluation = null;
+            _testSensorReport = null;
             _airflowCheck.Checked = false;
             _noiseCheck.Checked = false;
             ApplyTestPhase();
@@ -124,7 +126,12 @@ namespace Mknk.LaptopFanChecker
             TestPhase phase = _test.Phase;
             // Stop workers before any UI updates, reader callbacks or modal notifications.
             if (phase != TestPhase.Load) _stress.Stop();
-            if (!_test.IsActive) _testClock.Stop();
+            if (!_test.IsActive)
+            {
+                _testClock.Stop();
+                // Capture the last reading before the reader returns to monitoring.
+                _testSensorReport = ReadSensorReport();
+            }
 
             try { _reader.SetTestPhase(phase); }
             catch (Exception ex)
@@ -201,14 +208,13 @@ namespace Mknk.LaptopFanChecker
             _chart.SetSamples(_test.Samples);
             TestPhase phase = _test.Phase;
             _phaseLabel.Text = "状態：" + ReportWriter.PhaseName(phase);
+            int seconds = Math.Min(_test.TotalSeconds, (int)_testClock.Elapsed.TotalSeconds);
+            _progress.Value = phase == TestPhase.Complete ? 100 : seconds * 100 / _test.TotalSeconds;
             if (!_test.IsActive)
             {
-                if (phase == TestPhase.Complete) _progress.Value = 100;
                 _countdownLabel.Text = phase == TestPhase.Complete ? "完了" : phase == TestPhase.Aborted ? "中断" : "停止";
                 return;
             }
-            int seconds = Math.Min(_test.TotalSeconds, (int)_testClock.Elapsed.TotalSeconds);
-            _progress.Value = seconds * 100 / _test.TotalSeconds;
             _countdownLabel.Text = (_test.TotalSeconds - seconds) + " 秒";
         }
 
@@ -226,21 +232,32 @@ namespace Mknk.LaptopFanChecker
             return 80;
         }
 
+        private SavedReport SaveTestReport()
+        {
+            return ReportWriter.Save(_reader.Profile, _test.Samples, _evaluation,
+                _airflowCheck.Checked, _noiseCheck.Checked, _testSensorReport);
+        }
+
         private void SaveReportClicked(object sender, EventArgs e)
         {
             if (IsTestActive() || _evaluation == null || _test.Samples.Count == 0)
                 return;
-            try
-            {
-                SavedReport saved = ReportWriter.Save(_reader.Profile, _test.Samples, _evaluation, _airflowCheck.Checked, _noiseCheck.Checked, _reader.GetRawSensorReport());
-                _statusLabel.Text = "レポート保存: " + saved.HtmlPath;
-                DialogResult open = MessageBox.Show("HTMLレポートとCSVログを保存しました。\r\n\r\n" + saved.HtmlPath + "\r\n\r\nレポートを開きますか？", "保存完了", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
-                if (open == DialogResult.Yes)
-                    Process.Start(saved.HtmlPath);
-            }
+            SavedReport saved;
+            try { saved = SaveTestReport(); }
             catch (Exception ex)
             {
                 MessageBox.Show("レポートを保存できませんでした。\r\n" + ex.Message, "保存エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            _statusLabel.Text = "レポート保存: " + saved.HtmlPath;
+            DialogResult open = MessageBox.Show("HTMLレポートとCSVログを保存しました。\r\n\r\n" + saved.HtmlPath + "\r\n\r\nレポートを開きますか？", "保存完了", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+            if (open != DialogResult.Yes) return;
+            try { Process.Start(saved.HtmlPath); }
+            catch (Exception ex)
+            {
+                MessageBox.Show("保存済みのレポートを開けませんでした。\r\n" + saved.HtmlPath + "\r\n" + ex.Message,
+                    "レポートを開く", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
     }
