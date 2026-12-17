@@ -20,7 +20,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Remove="tests\**\*.cs" />
+    <Compile Remove="tests\**\*.cs;artifacts\**\*.cs" />
+    <None Update="runtime\IntelMCHBAR.bin" CopyToOutputDirectory="PreserveNewest" TargetPath="IntelMCHBAR.bin" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
     <Reference Include="System.Management" />

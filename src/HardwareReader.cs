@@ -48,6 +48,9 @@ namespace Mknk.LaptopFanChecker
         private string _lastTemperatureFailureReason;
         private List<SensorRecord> _lastRecords;
         private readonly CoolingSensorSelection _coolingSensors = new CoolingSensorSelection();
+        private readonly WindowsPowerModeMonitor _powerMode = new WindowsPowerModeMonitor();
+        private IntelPl1Reader _pl1;
+        private SensorSnapshot _lastReading;
 
         public SystemProfile Profile { get; private set; }
 
@@ -108,6 +111,11 @@ namespace Mknk.LaptopFanChecker
                 CoolingSensorSelection.SelectTemperature(records, snapshot);
                 CoolingSensorSelection.SelectCpuLoad(records, snapshot);
                 snapshot.CpuClockGHz = CpuClockMetrics.SelectGHz(records);
+                snapshot.PowerMode = _powerMode.Current;
+                snapshot.CpuPackagePowerW = PowerMetrics.PackageWatts(records, Profile.CpuSocketCount);
+                if (_pl1 != null && snapshot.LowLevelDriverLoaded)
+                    snapshot.DynamicPl1W = _pl1.ReadWatts();
+                _lastReading = snapshot;
                 _coolingSensors.SelectFan(records, snapshot);
 
                 if (!snapshot.TemperatureC.HasValue)
@@ -161,6 +169,12 @@ namespace Mknk.LaptopFanChecker
                 builder.AppendLine("CPU構成（Windows）: " + Profile.CpuTopologyText);
                 builder.AppendLine("CPU基本速度（Windows ProcessorInformation）: " + Profile.CpuBaseSpeedText);
                 builder.AppendLine("CPU実働速度（コア平均）: " + CpuClockMetrics.FormatGHz(CpuClockMetrics.SelectGHz(_lastRecords)));
+                if (_lastReading != null)
+                {
+                    builder.AppendLine("Windows 電源モード: " + PowerMetrics.FormatMode(_lastReading.PowerMode));
+                    builder.AppendLine("動的PL1（Intel MMIO）: " + PowerMetrics.FormatWatts(_lastReading.DynamicPl1W));
+                    builder.AppendLine("CPU消費電力（CPU Package）: " + PowerMetrics.FormatWatts(_lastReading.CpuPackagePowerW));
+                }
                 Version installedDriver = SensorDriverManager.InstalledVersion();
                 builder.AppendLine("管理者権限: " + (SensorDriverManager.IsProcessElevated() ? "あり" : "なし"));
                 builder.AppendLine("PawnIO必要版: " + SensorDriverManager.MinimumSupportedVersion);
@@ -195,6 +209,9 @@ namespace Mknk.LaptopFanChecker
         {
             lock (_sync)
             {
+                if (_pl1 != null) _pl1.Dispose();
+                _pl1 = null;
+                _lastReading = null;
                 if (_opened)
                 {
                     try { _computer.Close(); }
@@ -230,6 +247,10 @@ namespace Mknk.LaptopFanChecker
                         : "管理者権限がないためPawnIOドライバーへ接続できません";
                     _openError = AppendError(_openError, access);
                 }
+                else if (_opened && Profile.CpuSocketCount == 1)
+                {
+                    _pl1 = IntelPl1Reader.TryOpen(_computer.Hardware.OfType<LibreHardwareMonitor.Hardware.Cpu.GenericCpu>().FirstOrDefault());
+                }
 
                 return String.IsNullOrWhiteSpace(_openError) ? null : _openError;
             }
@@ -244,6 +265,9 @@ namespace Mknk.LaptopFanChecker
         {
             lock (_sync)
             {
+                _powerMode.Dispose();
+                if (_pl1 != null) _pl1.Dispose();
+                _pl1 = null;
                 if (_opened)
                 {
                     try { _computer.Close(); }
@@ -491,6 +515,9 @@ namespace Mknk.LaptopFanChecker
                 TemperatureC = _temperature + jitter,
                 CpuLoadPercent = Math.Max(0.0, Math.Min(100.0, load + jitter * 4.0)),
                 CpuClockGHz = (_phase == TestPhase.Load ? 3.8 : 1.2) + jitter,
+                PowerMode = WindowsPowerMode.Balanced,
+                DynamicPl1W = 25,
+                CpuPackagePowerW = (_phase == TestPhase.Load ? 23 : 4) + jitter,
                 FanRpm = Math.Max(0.0, _fan + jitter * 35.0),
                 FanControlPercent = targetFan <= 0.0 ? 0.0 : Math.Min(100.0, targetFan / 40.0),
                 FanSensorAvailable = true,
@@ -503,7 +530,7 @@ namespace Mknk.LaptopFanChecker
 
         public string GetRawSensorReport()
         {
-            return "デモモード\r\nCPU > Temperature | CPU Package = simulated\r\nEC > Fan | CPU Fan = simulated\r\nCPU > Load | CPU Total = simulated\r\nCPU > Clock | CPU Core = simulated (MHz)\r\n";
+            return "デモモード\r\nCPU > Temperature | CPU Package = simulated\r\nEC > Fan | CPU Fan = simulated\r\nCPU > Load | CPU Total = simulated\r\nCPU > Clock | CPU Core = simulated (MHz)\r\nCPU > Power | CPU Package = simulated (W)\r\n動的PL1 = 25 W（デモ）\r\n";
         }
 
         public void SetTestPhase(TestPhase phase)

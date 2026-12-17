@@ -15,6 +15,11 @@ internal static class EvaluatorTests
             DirectRpmNormal();
             ZeroRpmHotIsSuspect();
             IndirectCoolingIsNormalTrend();
+            CoolingStartsAtLoadEnd();
+            PowerLimitedCooling();
+            PowerConditionsDoNotHideFaults();
+            PowerReadingBoundaries();
+            PowerReport();
             SafetyStopIsSuspect();
             AbnormalNoiseIsSuspect();
             AbortedTestIsUnknown();
@@ -63,6 +68,169 @@ internal static class EvaluatorTests
         List<TelemetrySample> samples = BuildTest(false, 48, 82, 60, null, null);
         EvaluationResult result = FanTestEvaluator.Evaluate(samples, 92, true, false, TestPhase.Complete);
         Assert(result.Level == VerdictLevel.Normal && !result.DirectRpmAssessment, "indirect cooling");
+    }
+
+    private static void CoolingStartsAtLoadEnd()
+    {
+        List<TelemetrySample> samples = BuildTest(false, 45, 77, 53, null, null);
+        foreach (TelemetrySample sample in samples)
+        {
+            if (sample.Phase == TestPhase.Load && sample.ElapsedSeconds >= 60) sample.TemperatureC = 54;
+            if (sample.Phase == TestPhase.Cooldown) sample.TemperatureC = 53;
+        }
+        EvaluationResult result = FanTestEvaluator.Evaluate(samples, 92, false, false, TestPhase.Complete);
+        Assert(result.CooldownDropC == 1 && result.MaximumTemperatureC > 65,
+            "a temperature fall while stress is still running is not post-load cooling");
+        Assert(result.Level == VerdictLevel.Caution, "a sustained temperature drop during load alone cannot certify cooling");
+    }
+
+    private static List<TelemetrySample> PoweredTest(bool hasFan, double? pl1, double? watts)
+    {
+        List<TelemetrySample> samples = BuildTest(hasFan, 44, 66, 49, 500, 2200);
+        foreach (TelemetrySample s in samples)
+        {
+            if (!hasFan) s.FanRpm = null;
+            s.PowerMode = WindowsPowerMode.Balanced;
+            s.DynamicPl1W = s.Phase == TestPhase.Load ? pl1 : 7;
+            s.CpuPackagePowerW = s.Phase == TestPhase.Load ? watts : 3;
+        }
+        return samples;
+    }
+
+    private static EvaluationResult Evaluate(List<TelemetrySample> samples)
+    {
+        return FanTestEvaluator.Evaluate(samples, 92, true, false, TestPhase.Complete);
+    }
+
+    private static void PowerLimitedCooling()
+    {
+        List<TelemetrySample> samples = PoweredTest(false, 25, 22);
+        foreach (TelemetrySample s in samples)
+        {
+            if (s.Phase != TestPhase.Load || s.ElapsedSeconds < 55) continue;
+            s.DynamicPl1W = 7;
+            s.CpuPackagePowerW = 6.9;
+            s.TemperatureC = 55;
+        }
+        EvaluationResult result = Evaluate(samples);
+        Assert(result.Level == VerdictLevel.Caution && !result.DirectRpmAssessment &&
+            result.Basis.Contains("7.0 W") && result.Basis.Contains("6.9 W") && result.RecommendedAction.Contains("電源モード"),
+            "7 W limit under load cannot turn falling temperature and manual airflow into an indirect pass");
+        result = Evaluate(PoweredTest(true, 7, 7.2));
+        Assert(result.Level == VerdictLevel.Caution && result.DirectRpmAssessment && result.MaximumFanRpm == 2200,
+            "low sustained power retains observed fan RPM without certifying cooling");
+        Assert(Evaluate(PoweredTest(false, 7, null)).Level == VerdictLevel.Caution, "low PL1 without power still warrants a retest");
+        Assert(Evaluate(PoweredTest(false, null, 7.3)).Level == VerdictLevel.Caution, "low measured power under stress even without PL1");
+        samples = PoweredTest(false, 30, 27);
+        foreach (TelemetrySample s in samples)
+        {
+            if (s.Phase != TestPhase.Load || s.ElapsedSeconds < 55) continue;
+            s.DynamicPl1W = 15;
+            s.CpuPackagePowerW = 14.7;
+            s.TemperatureC = 51;
+        }
+        Assert(Evaluate(samples).Level == VerdictLevel.Caution, "a sustained reduction to a higher PL1 also affects the test");
+        foreach (TelemetrySample s in samples) s.DynamicPl1W = null;
+        Assert(Evaluate(samples).Level == VerdictLevel.Caution, "falling package power and temperature at high load without a readable limit");
+        foreach (TelemetrySample s in samples)
+        {
+            if (s.Phase == TestPhase.Load && s.ElapsedSeconds < 55) s.TemperatureC = 90;
+            if (s.Phase == TestPhase.Cooldown) s.TemperatureC = 50;
+        }
+        Assert(Evaluate(samples).Level == VerdictLevel.Caution, "a resolved early hot peak is not sustained overheating near cutoff");
+        samples = PoweredTest(false, null, null);
+        foreach (TelemetrySample s in samples) s.PowerMode = WindowsPowerMode.BetterBattery;
+        Assert(Evaluate(samples).Level == VerdictLevel.Caution, "efficiency mode with no power data is inconclusive");
+    }
+
+    private static void PowerConditionsDoNotHideFaults()
+    {
+        List<TelemetrySample> samples = PoweredTest(true, 7, 7);
+        Assert(FanTestEvaluator.Evaluate(samples, 92, false, true, TestPhase.Complete).Level == VerdictLevel.Suspect,
+            "abnormal noise takes priority over power");
+        Assert(FanTestEvaluator.Evaluate(samples, 92, false, false, TestPhase.SensorLost).Level == VerdictLevel.Unknown &&
+            FanTestEvaluator.Evaluate(samples, 92, false, false, TestPhase.Aborted).Level == VerdictLevel.Unknown,
+            "power cannot override a stopped test");
+        foreach (TelemetrySample s in samples)
+        {
+            if (s.Phase == TestPhase.Load) { s.TemperatureC = 86; s.FanRpm = 0; }
+        }
+        Assert(Evaluate(samples).Level == VerdictLevel.Suspect, "hot zero RPM still suspect when limited");
+        foreach (TelemetrySample s in samples)
+        {
+            s.FanRpm = null;
+            s.FanSensorAvailable = false;
+            if (s.Phase != TestPhase.Idle) s.TemperatureC = 90;
+        }
+        Assert(Evaluate(samples).Level == VerdictLevel.Suspect, "poor cooling at high temperature still suspect when limited");
+        foreach (TelemetrySample s in samples)
+            if (s.Phase == TestPhase.Load) s.TemperatureC = 86;
+        Assert(Evaluate(samples).Level == VerdictLevel.Suspect, "near-cutoff heat persisting into cooldown takes priority");
+        samples[21].TemperatureC = 93;
+        Assert(Evaluate(samples).Level == VerdictLevel.Suspect, "temperature cutoff takes priority over low power");
+        Assert(FanTestEvaluator.Evaluate(samples.GetRange(0, 22), 92, false, false, TestPhase.SafetyStop).Level == VerdictLevel.Suspect,
+            "safety cutoff during first seconds outranks insufficient power samples");
+    }
+
+    private static void PowerReadingBoundaries()
+    {
+        List<TelemetrySample> samples = PoweredTest(false, 15, 14.9);
+        samples[38].DynamicPl1W = 70;
+        samples[38].CpuPackagePowerW = 70;
+        samples[55].DynamicPl1W = 7;
+        samples[55].CpuPackagePowerW = 6.8;
+        Assert(Evaluate(samples).Level == VerdictLevel.Normal, "normal steady load near PL1 with isolated spikes and low idle/cooldown");
+        foreach (TelemetrySample s in samples) s.PowerMode = WindowsPowerMode.BetterBattery;
+        Assert(Evaluate(samples).Level == VerdictLevel.Normal, "mode alone is not evidence of a limit with adequate power");
+        Assert(Evaluate(PoweredTest(false, null, null)).Level == VerdictLevel.Normal,
+            "missing watts alone do not imply a restriction");
+        Assert(Evaluate(PoweredTest(false, Double.NaN, 0)).Level == VerdictLevel.Normal,
+            "invalid watts must not be interpreted as low power");
+        samples = PoweredTest(false, 25, 24);
+        foreach (TelemetrySample s in samples)
+            if (s.Phase == TestPhase.Load && s.ElapsedSeconds < 30) s.CpuPackagePowerW = 42;
+        Assert(Evaluate(samples).Level == VerdictLevel.Normal, "early turbo settling with temperature still rising is not a limit change");
+        foreach (TelemetrySample s in samples)
+        {
+            if (s.Phase != TestPhase.Load) continue;
+            if (s.ElapsedSeconds >= 50 && s.ElapsedSeconds < 60) s.TemperatureC = 81;
+            if (s.ElapsedSeconds >= 60) s.DynamicPl1W = 16;
+            s.CpuPackagePowerW = s.ElapsedSeconds < 30 ? 40 : 11;
+        }
+        Assert(Evaluate(samples).Level == VerdictLevel.Normal,
+            "a limit above unchanged draw and power/temperature peaks at different times cannot prove a restriction");
+        samples = PoweredTest(false, 24, 21);
+        for (int i = 25; i < 29; i++) samples[i].DynamicPl1W = 7;
+        Assert(Evaluate(samples).Level == VerdictLevel.Normal, "four low PL1 readings are not sustained");
+        samples[29].DynamicPl1W = 7;
+        Assert(Evaluate(samples).Level == VerdictLevel.Caution, "five consecutive low PL1 readings warrant a retest");
+    }
+
+    private static void PowerReport()
+    {
+        List<TelemetrySample> samples = PoweredTest(false, 7, 6.93);
+        samples[0].PowerMode = WindowsPowerMode.BetterBattery;
+        samples[1].PowerMode = WindowsPowerMode.MaxPerformance;
+        samples[2].DynamicPl1W = null;
+        samples[2].CpuPackagePowerW = null;
+        SavedReport report = ReportWriter.Save(new SystemProfile(), samples, Evaluate(samples), true, false, "");
+        try
+        {
+            string html = File.ReadAllText(report.HtmlPath);
+            string[] csv = File.ReadAllLines(report.CsvPath);
+            Assert(html.Contains("開始時の電源モード") && html.Contains("電力効率優先") &&
+                html.Contains("最適なパフォーマンス") && html.Contains("バランス") &&
+                html.Contains("動的PL1") && html.Contains("7.0 W") && html.Contains("6.9 W") &&
+                html.Contains("判定保留") && html.Contains("取得不可"), "power conditions and changes in HTML report");
+            Assert(csv[1].EndsWith(",\"BetterBattery\",\"7.00\",\"3.00\"") &&
+                csv[3].EndsWith(",\"Balanced\",\"\",\"\"") && csv[21].EndsWith(",\"Balanced\",\"7.00\",\"6.93\""),
+                "power conditions and changes in CSV report");
+        }
+        finally
+        {
+            File.Delete(report.HtmlPath);
+            File.Delete(report.CsvPath);
+        }
     }
 
     private static void SafetyStopIsSuspect()
@@ -163,10 +331,12 @@ internal static class EvaluatorTests
             File.ReadAllText(saved.HtmlPath).Contains("コア</b><span>24</span>") &&
             File.ReadAllText(saved.HtmlPath).Contains("論理プロセッサ数</b><span>48</span>");
         string[] csv = File.ReadAllLines(saved.CsvPath);
-        valid = valid && csv[1].EndsWith(",\"0.80\"") && csv[2].EndsWith(",\"3.46\"") && csv[3].EndsWith(",\"\"");
+        valid = valid && csv[1].Split(',')[11] == "\"0.80\"" && csv[2].Split(',')[11] == "\"3.46\"" && csv[3].Split(',')[11] == "\"\"";
         try { File.Delete(saved.HtmlPath); File.Delete(saved.CsvPath); }
         catch { }
         Assert(valid, "report generation");
+        Assert(csv[0].EndsWith(",power_mode,dynamic_pl1_w,cpu_package_power_w") && csv[3].EndsWith(",\"\",\"\",\"\""),
+            "CSV preserves original columns and leaves unavailable power readings empty");
     }
 
     private static void CpuBaseSpeedFormatting()

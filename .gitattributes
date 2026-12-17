@@ -11,6 +11,7 @@
 *.cpp text eol=crlf
 
 *.dll binary
+*.bin binary
 *.exe binary
 *.ico binary
 *.png binary

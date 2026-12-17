@@ -11,6 +11,8 @@ namespace Mknk.LaptopFanChecker
     {
         private readonly object _sync = new object();
         private List<TelemetrySample> _samples = new List<TelemetrySample>();
+        private static readonly Color PackageColor = Color.FromArgb(255, 127, 148);
+        private static readonly Color LimitColor = Color.FromArgb(250, 218, 116);
 
         public TelemetryChart()
         {
@@ -33,16 +35,21 @@ namespace Mknk.LaptopFanChecker
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             e.Graphics.Clear(BackColor);
 
-            Rectangle plot = new Rectangle(54, 28, Math.Max(10, Width - 76), Math.Max(10, Height - 66));
-            using (Pen border = new Pen(Color.FromArgb(70, 85, 105)))
-                e.Graphics.DrawRectangle(border, plot);
-
             List<TelemetrySample> samples;
             lock (_sync)
                 samples = _samples.ToList();
 
+            double peakWatts = samples.Select(s => Math.Max(s.DynamicPl1W ?? 0, s.CpuPackagePowerW ?? 0)).DefaultIfEmpty().Max();
+            Rectangle plot = new Rectangle(54, 28, Math.Max(10, Width - 76), Math.Max(10, Height - 66));
+            Rectangle powerPlot = Rectangle.Empty;
+            if (peakWatts > 0)
+            {
+                int height = plot.Height / 3;
+                powerPlot = new Rectangle(plot.Left, plot.Bottom - height, plot.Width, height);
+                plot.Height -= height + 14;
+            }
             DrawGrid(e.Graphics, plot);
-            DrawLegend(e.Graphics);
+            DrawLegend(e.Graphics, !powerPlot.IsEmpty);
             if (samples.Count < 2)
             {
                 using (Brush brush = new SolidBrush(Color.FromArgb(150, 165, 185)))
@@ -64,6 +71,22 @@ namespace Mknk.LaptopFanChecker
             DrawSeries(e.Graphics, plot, samples, minX, maxX, s => s.CpuLoadPercent, 0.0, 100.0, Color.FromArgb(255, 174, 66), 1.8f);
             DrawSeries(e.Graphics, plot, samples, minX, maxX, s => s.FanRpm, 0.0, fanScale, Color.FromArgb(217, 111, 255), 2.0f);
             DrawSeries(e.Graphics, plot, samples, minX, maxX, s => s.CpuClockGHz, 0.0, clockScale, Color.FromArgb(110, 220, 160), 2.0f);
+            int bottom = plot.Bottom;
+            if (!powerPlot.IsEmpty)
+            {
+                // Both power series share a watt scale and the same time axis as the temperature plot.
+                double scale = Math.Max(10, Math.Ceiling(peakWatts * 1.05 / 5) * 5);
+                DrawGrid(e.Graphics, powerPlot);
+                DrawPhaseBands(e.Graphics, powerPlot, samples, minX, maxX);
+                DrawSeries(e.Graphics, powerPlot, samples, minX, maxX, s => s.CpuPackagePowerW, 0, scale, PackageColor, 2f);
+                DrawSeries(e.Graphics, powerPlot, samples, minX, maxX, s => s.DynamicPl1W, 0, scale, LimitColor, 1.8f, DashStyle.Dash);
+                using (Brush axis = new SolidBrush(Color.FromArgb(155, 170, 190)))
+                {
+                    e.Graphics.DrawString(scale.ToString("0") + " W", Font, axis, 5, powerPlot.Top - 7);
+                    e.Graphics.DrawString("0 W", Font, axis, 14, powerPlot.Bottom - 8);
+                }
+                bottom = powerPlot.Bottom;
+            }
 
             using (Brush axisBrush = new SolidBrush(Color.FromArgb(155, 170, 190)))
             {
@@ -72,14 +95,16 @@ namespace Mknk.LaptopFanChecker
                 e.Graphics.DrawString("20℃", Font, axisBrush, 12, plot.Bottom - 8);
                 string fanText = String.Format("Fan上限 {0:0} RPM", fanScale);
                 SizeF size = e.Graphics.MeasureString(fanText, Font);
-                e.Graphics.DrawString(fanText, Font, axisBrush, plot.Right - size.Width, plot.Bottom + 8);
-                e.Graphics.DrawString(String.Format("{0:0}秒", maxX - minX), Font, axisBrush, plot.Left, plot.Bottom + 8);
-                e.Graphics.DrawString(String.Format("速度 0–{0:0} GHz", clockScale), Font, axisBrush, plot.Left + 80, plot.Bottom + 8);
+                e.Graphics.DrawString(fanText, Font, axisBrush, plot.Right - size.Width, bottom + 8);
+                e.Graphics.DrawString(String.Format("{0:0}秒", maxX - minX), Font, axisBrush, plot.Left, bottom + 8);
+                e.Graphics.DrawString(String.Format("速度 0–{0:0} GHz", clockScale), Font, axisBrush, plot.Left + 80, bottom + 8);
             }
         }
 
         private void DrawGrid(Graphics graphics, Rectangle plot)
         {
+            using (Pen border = new Pen(Color.FromArgb(70, 85, 105)))
+                graphics.DrawRectangle(border, plot);
             using (Pen pen = new Pen(Color.FromArgb(42, 53, 69)))
             {
                 for (int i = 1; i < 4; i++)
@@ -95,17 +120,22 @@ namespace Mknk.LaptopFanChecker
             }
         }
 
-        private void DrawLegend(Graphics graphics)
+        private void DrawLegend(Graphics graphics, bool withPower)
         {
-            DrawLegendItem(graphics, 58, 8, Color.FromArgb(71, 208, 255), "CPU温度");
-            DrawLegendItem(graphics, 150, 8, Color.FromArgb(255, 174, 66), "CPU負荷");
-            DrawLegendItem(graphics, 242, 8, Color.FromArgb(217, 111, 255), "ファンRPM");
-            DrawLegendItem(graphics, 350, 8, Color.FromArgb(110, 220, 160), "CPU実働速度");
+            DrawLegendItem(graphics, 54, 8, Color.FromArgb(71, 208, 255), "CPU温度");
+            DrawLegendItem(graphics, 143, 8, Color.FromArgb(255, 174, 66), "CPU負荷");
+            DrawLegendItem(graphics, 232, 8, Color.FromArgb(217, 111, 255), "ファンRPM");
+            DrawLegendItem(graphics, 326, 8, Color.FromArgb(110, 220, 160), "CPU実働速度");
+            if (withPower)
+            {
+                DrawLegendItem(graphics, 437, 8, PackageColor, "CPU電力");
+                DrawLegendItem(graphics, 525, 8, LimitColor, "動的PL1", DashStyle.Dash);
+            }
         }
 
-        private void DrawLegendItem(Graphics graphics, int x, int y, Color color, string text)
+        private void DrawLegendItem(Graphics graphics, int x, int y, Color color, string text, DashStyle style = DashStyle.Solid)
         {
-            using (Pen pen = new Pen(color, 3f))
+            using (Pen pen = new Pen(color, 3f) { DashStyle = style })
                 graphics.DrawLine(pen, x, y + 7, x + 18, y + 7);
             using (Brush brush = new SolidBrush(ForeColor))
                 graphics.DrawString(text, Font, brush, x + 23, y);
@@ -145,11 +175,13 @@ namespace Mknk.LaptopFanChecker
             double minY,
             double maxY,
             Color color,
-            float width)
+            float width,
+            DashStyle style = DashStyle.Solid)
         {
             List<PointF> points = new List<PointF>();
             using (Pen pen = new Pen(color, width))
             {
+                pen.DashStyle = style;
                 pen.LineJoin = LineJoin.Round;
                 foreach (TelemetrySample sample in samples)
                 {

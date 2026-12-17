@@ -81,17 +81,19 @@ namespace Mknk.LaptopFanChecker
             private readonly Label _tempValue;
             private readonly Label _tempDetail;
             private readonly Label _loadValue;
+            private readonly Label _powerDetail;
             private readonly Label _clockValue;
             private readonly Label _clockDetail;
             private readonly Label _fanValue;
             private readonly Label _fanDetail;
 
-            public CpuMetricCards(TableLayoutPanel table)
+            public CpuMetricCards(TableLayoutPanel table, bool showPower = false)
             {
                 table.Controls.Add(BuildMetricCard("CPU 温度", out _tempValue, out _tempDetail, Accent), 0, 0);
                 Label loadDetail;
                 table.Controls.Add(BuildMetricCard("CPU 負荷", out _loadValue, out loadDetail, Color.FromArgb(255, 174, 66)), 1, 0);
-                loadDetail.Text = "リアルタイム";
+                if (showPower) _powerDetail = loadDetail;
+                else loadDetail.Text = "リアルタイム";
                 table.Controls.Add(BuildMetricCard("CPU 実働速度", out _clockValue, out _clockDetail, Color.FromArgb(110, 220, 160)), 2, 0);
                 table.Controls.Add(BuildMetricCard("CPU ファン", out _fanValue, out _fanDetail, Color.FromArgb(217, 111, 255)), 3, 0);
             }
@@ -108,6 +110,12 @@ namespace Mknk.LaptopFanChecker
                     snapshot.TemperatureC.Value >= settings.SustainedAlertC ? Amber : Accent;
 
                 _loadValue.Text = snapshot.CpuLoadPercent.HasValue ? snapshot.CpuLoadPercent.Value.ToString("0") + " %" : "—";
+                if (_powerDetail != null)
+                {
+                    _powerDetail.Text = "電力 " + PowerMetrics.FormatWatts(snapshot.CpuPackagePowerW) +
+                        " / PL1 " + PowerMetrics.FormatWatts(snapshot.DynamicPl1W);
+                    _powerDetail.ForeColor = PowerMetrics.NeedsPowerCheck(snapshot.PowerMode, snapshot.DynamicPl1W) ? Amber : TextSecondary;
+                }
                 _clockValue.Text = CpuClockMetrics.FormatGHz(snapshot.CpuClockGHz);
                 _clockDetail.Text = snapshot.CpuClockGHz.HasValue ? "コア平均 / リアルタイム" : "動作クロック未検出";
                 _fanValue.Text = snapshot.FanRpm.HasValue ? snapshot.FanRpm.Value.ToString("0") + " RPM" : "未特定";
@@ -145,7 +153,7 @@ namespace Mknk.LaptopFanChecker
 
                 TableLayoutPanel table = NewMetricCardTable(4);
                 table.BackColor = BackColor;
-                Cards = new CpuMetricCards(table);
+                Cards = new CpuMetricCards(table, showPower: true);
                 foreach (Control card in table.Controls)
                 {
                     EnableCardInteraction(card);

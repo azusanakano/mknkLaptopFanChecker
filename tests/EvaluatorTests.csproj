@@ -15,6 +15,7 @@
     <Compile Include="..\src\AppInfo.cs" Link="AppInfo.cs" />
     <Compile Include="..\src\Models.cs" Link="Models.cs" />
     <Compile Include="..\src\CpuClockMetrics.cs" Link="CpuClockMetrics.cs" />
+    <Compile Include="..\src\PowerMetrics.cs" Link="PowerMetrics.cs" />
     <Compile Include="..\src\CpuTopologyReader.cs" Link="CpuTopologyReader.cs" />
     <Compile Include="..\src\Evaluator.cs" Link="Evaluator.cs" />
     <Compile Include="..\src\HeatMonitoring.cs" Link="HeatMonitoring.cs" />

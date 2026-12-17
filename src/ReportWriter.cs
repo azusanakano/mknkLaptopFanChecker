@@ -52,7 +52,7 @@ namespace Mknk.LaptopFanChecker
         {
             using (StreamWriter writer = new StreamWriter(path, false, new UTF8Encoding(true)))
             {
-                writer.WriteLine("timestamp,elapsed_seconds,phase,cpu_temperature_c,cpu_load_percent,fan_rpm,fan_control_percent,fan_sensor_available,temperature_sensor,fan_sensor,sensor_source,cpu_clock_ghz");
+                writer.WriteLine("timestamp,elapsed_seconds,phase,cpu_temperature_c,cpu_load_percent,fan_rpm,fan_control_percent,fan_sensor_available,temperature_sensor,fan_sensor,sensor_source,cpu_clock_ghz,power_mode,dynamic_pl1_w,cpu_package_power_w");
                 foreach (TelemetrySample sample in samples)
                 {
                     writer.WriteLine(String.Join(",", new[]
@@ -68,7 +68,10 @@ namespace Mknk.LaptopFanChecker
                         Csv(sample.TemperatureSensorName),
                         Csv(sample.FanSensorName),
                         Csv(sample.SensorSource),
-                        Csv(sample.CpuClockGHz.HasValue ? Number(sample.CpuClockGHz, "0.00") : String.Empty)
+                        Csv(sample.CpuClockGHz.HasValue ? Number(sample.CpuClockGHz, "0.00") : String.Empty),
+                        Csv(sample.PowerMode.ToString()),
+                        Csv(PowerMetrics.Valid(sample.DynamicPl1W) ? Number(sample.DynamicPl1W, "0.00") : String.Empty),
+                        Csv(PowerMetrics.Valid(sample.CpuPackagePowerW) ? Number(sample.CpuPackagePowerW, "0.00") : String.Empty)
                     }));
                 }
             }
@@ -105,6 +108,12 @@ namespace Mknk.LaptopFanChecker
             Card(html, "ソケット", profile.CpuSocketCountText);
             Card(html, "コア", profile.CpuCoreCountText);
             Card(html, "論理プロセッサ数", profile.CpuLogicalProcessorCountText);
+            List<TelemetrySample> load = samples.Where(s => s.Phase == TestPhase.Load).ToList();
+            Card(html, "開始時の電源モード", PowerMetrics.FormatMode(samples.Select(s => s.PowerMode).FirstOrDefault()));
+            Card(html, "動的PL1（負荷中の最小値）", PowerMetrics.FormatWatts(
+                load.Where(s => PowerMetrics.Valid(s.DynamicPl1W)).Min(s => s.DynamicPl1W)));
+            Card(html, "CPU消費電力（負荷中の平均）", PowerMetrics.FormatWatts(
+                load.Where(s => PowerMetrics.Valid(s.CpuPackagePowerW)).Average(s => s.CpuPackagePowerW)));
             Card(html, "最高CPU温度", Number(result.MaximumTemperatureC, "0.0") + " ℃");
             Card(html, "冷却工程の低下", Number(result.CooldownDropC, "0.0") + " ℃");
             Card(html, "最大ファン回転", Number(result.MaximumFanRpm, "0") + " RPM");
@@ -118,13 +127,19 @@ namespace Mknk.LaptopFanChecker
                 .Append(abnormalNoise ? "あり" : "なし／未確認").Append("</li></ul></div>");
 
             html.Append("<div class=\"section\"><h2>測定ログ</h2><p><small>CSV: ")
-                .Append(H(Path.GetFileName(csvPath))).Append("<br>CPU実働速度は検出したコアの動作クロック平均です。</small></p><div class=\"scroll\"><table><thead><tr><th>時刻</th><th>工程</th><th>経過</th><th>温度</th><th>CPU負荷</th><th>CPU実働速度</th><th>Fan</th><th>センサー</th></tr></thead><tbody>");
+                .Append(H(Path.GetFileName(csvPath))).Append("<br>CPU実働速度はコア平均、CPU消費電力はパッケージ全体の値です。")
+                .Append("動的PL1は長時間の電力上限です。冷却量は負荷終了直前から冷却終了時までの温度差です。</small></p>")
+                .Append("<div class=\"scroll\"><table><thead><tr><th>時刻</th><th>工程</th><th>経過</th><th>温度</th><th>CPU負荷</th><th>CPU実働速度</th>")
+                .Append("<th>電源モード</th><th>動的PL1</th><th>CPU消費電力</th><th>Fan</th><th>センサー</th></tr></thead><tbody>");
             foreach (TelemetrySample sample in samples)
             {
                 html.Append("<tr><td>").Append(H(sample.Timestamp.ToString("HH:mm:ss"))).Append("</td><td>")
                     .Append(H(PhaseName(sample.Phase))).Append("</td><td>").Append(sample.ElapsedSeconds.ToString("0")).Append(" 秒</td><td>")
                     .Append(H(Number(sample.TemperatureC, "0.0"))).Append(" ℃</td><td>").Append(H(Number(sample.CpuLoadPercent, "0.0"))).Append(" %</td><td>")
                     .Append(H(CpuClockMetrics.FormatGHz(sample.CpuClockGHz))).Append("</td><td>")
+                    .Append(H(PowerMetrics.FormatMode(sample.PowerMode))).Append("</td><td>")
+                    .Append(H(PowerMetrics.FormatWatts(sample.DynamicPl1W))).Append("</td><td>")
+                    .Append(H(PowerMetrics.FormatWatts(sample.CpuPackagePowerW))).Append("</td><td>")
                     .Append(H(Number(sample.FanRpm, "0"))).Append(" RPM</td><td>").Append(H(sample.FanSensorName)).Append("</td></tr>");
             }
             html.Append("</tbody></table></div></div>");

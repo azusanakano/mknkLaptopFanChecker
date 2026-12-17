@@ -39,6 +39,7 @@ namespace Mknk.LaptopFanChecker
 
         private Label _deviceLabel;
         private Label _sourceLabel;
+        private Label _powerLabel;
         private CpuMetricCards _cpuMetricCards;
         private Label _monitorValue;
         private Label _monitorDetail;
@@ -235,18 +236,29 @@ namespace Mknk.LaptopFanChecker
             };
             deviceRow.Controls.Add(_deviceLabel);
             deviceRow.Controls.Add(_sourceLabel);
+            Panel powerRow = new Panel { Dock = DockStyle.Bottom, Height = 24 };
             Label topology = new Label
             {
                 Name = "cpuTopologyLabel",
-                Dock = DockStyle.Bottom,
-                Height = 24,
+                Dock = DockStyle.Left,
+                Width = 360,
                 Text = _reader.Profile.CpuTopologyText,
                 ForeColor = TextPrimary,
                 TextAlign = ContentAlignment.MiddleLeft,
                 AutoEllipsis = true
             };
+            _powerLabel = new Label
+            {
+                Name = "cpuPowerLabel",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleRight,
+                ForeColor = TextPrimary,
+                AutoEllipsis = true
+            };
+            powerRow.Controls.Add(_powerLabel);
+            powerRow.Controls.Add(topology);
             panel.Controls.Add(deviceRow);
-            panel.Controls.Add(topology);
+            panel.Controls.Add(powerRow);
             return panel;
         }
 
@@ -337,7 +349,7 @@ namespace Mknk.LaptopFanChecker
             _resultBasis = new Label
             {
                 Dock = DockStyle.Top,
-                Height = 62,
+                Height = 40,
                 ForeColor = TextPrimary,
                 Text = "CPU温度を監視しています。自動テストを実行すると、ファン応答を判定します。"
             };
@@ -608,6 +620,7 @@ namespace Mknk.LaptopFanChecker
             catch (Exception ex)
             {
                 _lastSnapshot = null;
+                UpdatePowerLabel(null, null, null);
                 StopForSensorLoss();
                 UpdateOverlayMetrics(null);
                 _statusLabel.Text = "センサー取得エラー: " + ex.Message;
@@ -616,6 +629,7 @@ namespace Mknk.LaptopFanChecker
             _lastSnapshot = snapshot;
             if (snapshot == null)
             {
+                UpdatePowerLabel(null, null, null);
                 StopForSensorLoss();
                 UpdateOverlayMetrics(null);
                 _statusLabel.Text = "センサー情報を取得できません。";
@@ -721,11 +735,17 @@ namespace Mknk.LaptopFanChecker
                     return;
             }
 
-            DialogResult prepared = MessageBox.Show(
-                "開始前の確認\r\n\r\n・機種に合った向きで安定した場所へ設置する\r\n・吸気口と排気口を塞がない\r\n・HWiNFO等の他のセンサー監視ソフトを閉じる\r\n・異臭、煙、膨張バッテリーがあるPCでは実行しない\r\n\r\nCPUへ設定した負荷を掛けます。続行しますか？",
-                "安全確認", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-            if (prepared != DialogResult.Yes)
-                return;
+            // The sensor timer continues to run while the confirmation is open.
+            while (_lastSnapshot != null)
+            {
+                WindowsPowerMode? mode = _lastSnapshot.PowerMode;
+                DialogResult prepared = MessageBox.Show(
+                    "開始前の確認\r\n\r\n" + PowerMetrics.Preflight(mode, _lastSnapshot.DynamicPl1W) +
+                    "\r\n\r\n・機種に合った向きで安定した場所へ設置する\r\n・吸気口と排気口を塞がない\r\n・HWiNFO等の他のセンサー監視ソフトを閉じる\r\n・異臭、煙、膨張バッテリーがあるPCでは実行しない\r\n\r\nCPUへ設定した負荷を掛けます。続行しますか？",
+                    "安全確認", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (prepared != DialogResult.Yes) return;
+                if (_lastSnapshot == null || _lastSnapshot.PowerMode == mode) break;
+            }
 
             // Modal confirmations keep the sensor timer running. Recheck its latest result.
             if (_lastSnapshot == null || !_lastSnapshot.TemperatureC.HasValue ||
@@ -746,6 +766,7 @@ namespace Mknk.LaptopFanChecker
             _phaseStarted = _testStarted;
             _phase = TestPhase.Idle;
             _testUsesDirectTemperature = _lastSnapshot.TemperatureIsCpuDirect;
+            _testSamples.Add(ToSample(_lastSnapshot, _phase, 0));
             _reader.SetTestPhase(_phase);
             _startButton.Enabled = false;
             _stopButton.Enabled = true;
@@ -766,7 +787,7 @@ namespace Mknk.LaptopFanChecker
                 _phaseStarted = DateTime.Now;
                 _reader.SetTestPhase(_phase);
                 _stress.Start(SelectedLoadPercent(), _durations.LoadSeconds);
-                SetResultDisplay(VerdictLevel.Unknown, "CPU負荷中", "温度上昇とファン増速を測定しています。", "設定温度へ達すると負荷を即時停止します。");
+                SetResultDisplay(VerdictLevel.Unknown, "CPU負荷中", "動的PL1・CPU消費電力と、温度・ファン回転数の変化を記録しています。", "設定温度へ達すると負荷を即時停止します。");
             }
             else if (_phase == TestPhase.Load && phaseSeconds >= _durations.LoadSeconds)
             {
@@ -928,7 +949,15 @@ namespace Mknk.LaptopFanChecker
             _cpuMetricCards.UpdateValues(snapshot, _settings);
             UpdateOverlayMetrics(snapshot);
             _sourceLabel.Text = snapshot.SensorSource;
+            UpdatePowerLabel(snapshot.PowerMode, snapshot.DynamicPl1W, snapshot.CpuPackagePowerW);
             UpdateMonitorCard();
+        }
+
+        private void UpdatePowerLabel(WindowsPowerMode? mode, double? pl1, double? power)
+        {
+            _powerLabel.Text = "電源モード　" + PowerMetrics.FormatMode(mode) +
+                "      動的PL1　" + PowerMetrics.FormatWatts(pl1) + "      CPU消費電力　" + PowerMetrics.FormatWatts(power);
+            _powerLabel.ForeColor = PowerMetrics.NeedsPowerCheck(mode, pl1) ? Amber : TextPrimary;
         }
 
         private void UpdateMonitorCard()
@@ -1011,6 +1040,9 @@ namespace Mknk.LaptopFanChecker
                 TemperatureC = snapshot.TemperatureC,
                 CpuLoadPercent = snapshot.CpuLoadPercent,
                 CpuClockGHz = snapshot.CpuClockGHz,
+                PowerMode = snapshot.PowerMode,
+                DynamicPl1W = snapshot.DynamicPl1W,
+                CpuPackagePowerW = snapshot.CpuPackagePowerW,
                 FanRpm = snapshot.FanRpm,
                 FanControlPercent = snapshot.FanControlPercent,
                 FanSensorAvailable = snapshot.FanSensorAvailable,

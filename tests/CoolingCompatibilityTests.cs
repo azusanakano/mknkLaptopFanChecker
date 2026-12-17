@@ -32,6 +32,37 @@ internal static class CoolingCompatibilityTests
         snapshot = new SensorSnapshot();
         CoolingSensorSelection.SelectCpuLoad(new[] { Sensor("CPU Total", "Load", 0, "Cpu", "cpu0"), Sensor("CPU Total", "Load", 100, "Cpu", "cpu1") }, snapshot);
         assert(snapshot.CpuLoadPercent == 50, "load includes all CPU sockets");
+        SensorRecord[] power = {
+            Sensor("CPU Cores", "Power", 6, "Cpu", "cpu0"),
+            Sensor("CPU Package", "Power", 6.9, "Cpu", "cpu0"),
+            Sensor("CPU Package", "Temperature", 58, "Cpu", "cpu0"),
+            Sensor("CPU Package", "Power", 36, "GpuIntel", "gpu"),
+            Sensor("CPU Platform", "Power", 12, "Cpu", "cpu0"),
+            Sensor("PL2 Power Limit", "Power", 64, "Cpu", "cpu0")
+        };
+        assert(PowerMetrics.PackageWatts(power, 1) == 6.9, "select CPU package only, never cores, PL2, platform or GPU");
+        assert(PowerMetrics.PackageWatts(new[] { Sensor("Package", "Power", 19, "Cpu") }, 1) == 19,
+            "LibreHardwareMonitor AMD package power label");
+        assert(PowerMetrics.PackageWatts(power, 2) == null, "a missing socket must not look like low total power");
+        assert(PowerMetrics.PackageWatts(new[] { power[1], Sensor("CPU Package", "Power", 12, "Cpu", "cpu1") }, 2) == 18.9,
+            "both sockets contribute to package power");
+        foreach (double invalid in new[] { 0, -1, Double.NaN, Double.PositiveInfinity, 99999 })
+        {
+            power[1].Value = invalid;
+            assert(PowerMetrics.PackageWatts(power, 1) == null && PowerMetrics.FormatWatts(invalid) == "取得不可",
+                "unreadable package power is not zero: " + invalid);
+        }
+        assert(PowerMetrics.DecodeDynamicPl1(0xA0E03, 0x00fe8038) == 7.0, "PL1 enable and 56 eighth-watt units, ignoring time and clamp bits");
+        assert(PowerMetrics.DecodeDynamicPl1(0xA0E02, 0x00008038) == 14.0, "PL1 uses the reported power unit");
+        assert(!PowerMetrics.DecodeDynamicPl1(3, 56).HasValue && !PowerMetrics.DecodeDynamicPl1(3, 0x8000).HasValue &&
+            !PowerMetrics.DecodeDynamicPl1(0xffffffff, 0xffffffff).HasValue, "disabled, zero and invalid PL1 are unavailable");
+        assert(PowerMetrics.Preflight(WindowsPowerMode.BetterBattery, 7).Contains("電力効率優先") &&
+            PowerMetrics.Preflight(WindowsPowerMode.BetterBattery, 7).Contains("7.0 W") &&
+            PowerMetrics.Preflight(WindowsPowerMode.BatterySaver, null).Contains("制限"), "efficiency mode warns about limited heating before test");
+        assert(PowerMetrics.Preflight(WindowsPowerMode.Balanced, 7).Contains("制限") &&
+            !PowerMetrics.Preflight(WindowsPowerMode.Balanced, 25).Contains("制限"), "low PL1 warning independent of power mode");
+        assert(PowerMetrics.Preflight(null, null).Contains("取得不可") &&
+            !PowerMetrics.Preflight(null, null).Contains("バランス"), "unknown power mode is not assumed balanced");
     }
 
     private static SensorRecord Sensor(string name, string type, double value, string hardware = "SuperIO", string id = "board0")

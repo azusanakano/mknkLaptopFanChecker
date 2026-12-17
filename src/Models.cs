@@ -24,6 +24,18 @@ namespace Mknk.LaptopFanChecker
         Suspect
     }
 
+    // Windows EFFECTIVE_POWER_MODE (powersetting.h). Zero means battery saver.
+    public enum WindowsPowerMode
+    {
+        BatterySaver = 0,
+        BetterBattery = 1,
+        Balanced = 2,
+        HighPerformance = 3,
+        MaxPerformance = 4,
+        GameMode = 5,
+        MixedReality = 6
+    }
+
     public sealed class SystemProfile
     {
         public string Manufacturer { get; set; }
@@ -86,6 +98,9 @@ namespace Mknk.LaptopFanChecker
         public double? TemperatureC { get; set; }
         public double? CpuLoadPercent { get; set; }
         public double? CpuClockGHz { get; set; }
+        public WindowsPowerMode? PowerMode { get; set; }
+        public double? DynamicPl1W { get; set; }
+        public double? CpuPackagePowerW { get; set; }
         public double? FanRpm { get; set; }
         public double? FanControlPercent { get; set; }
         public bool FanSensorAvailable { get; set; }
@@ -120,6 +135,9 @@ namespace Mknk.LaptopFanChecker
         public double? TemperatureC { get; set; }
         public double? CpuLoadPercent { get; set; }
         public double? CpuClockGHz { get; set; }
+        public WindowsPowerMode? PowerMode { get; set; }
+        public double? DynamicPl1W { get; set; }
+        public double? CpuPackagePowerW { get; set; }
         public double? FanRpm { get; set; }
         public double? FanControlPercent { get; set; }
         public bool FanSensorAvailable { get; set; }

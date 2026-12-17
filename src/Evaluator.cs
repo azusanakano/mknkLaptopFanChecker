@@ -23,9 +23,10 @@ namespace Mknk.LaptopFanChecker
 
             result.BaselineTemperatureC = Median(LastValues(idle, s => s.TemperatureC, 10));
             result.MaximumTemperatureC = Maximum(samples, s => s.TemperatureC);
+            // A boost peak can subside well before stress stops. Count only the subsequent cooling.
+            double? loadEnd = Median(LastValues(load, s => s.TemperatureC, 5));
             result.CooldownEndTemperatureC = Median(LastValues(cool, s => s.TemperatureC, 10));
-            if (result.MaximumTemperatureC.HasValue && result.CooldownEndTemperatureC.HasValue)
-                result.CooldownDropC = result.MaximumTemperatureC.Value - result.CooldownEndTemperatureC.Value;
+            result.CooldownDropC = loadEnd - result.CooldownEndTemperatureC;
 
             bool fanSensorAvailable = load.Count >= 5 && load.All(s => s.FanSensorAvailable && s.FanRpm.HasValue && s.FanRpm.Value >= 0.0) &&
                 samples.Where(s => s.FanSensorAvailable).Select(s => s.FanSensorName).Distinct().Count() <= 1;
@@ -51,7 +52,17 @@ namespace Mknk.LaptopFanChecker
                 return result;
             }
 
-            if (load.Count < 5 || !result.MaximumTemperatureC.HasValue)
+            if (result.MaximumTemperatureC.HasValue && (finalPhase == TestPhase.SafetyStop || result.MaximumTemperatureC >= safetyCutoffC))
+            {
+                result.Level = VerdictLevel.Suspect;
+                result.Verdict = "要点検：高温保護停止";
+                result.Basis = String.Format("CPU温度が保護停止値 {0:0}℃ に到達しました（最高 {1:0.0}℃）。", safetyCutoffC, result.MaximumTemperatureC);
+                result.Limitation = "設定した保護値による停止であり、故障を確定するものではありません。CPU固有のTjMaxやメーカー仕様を確認してください。";
+                result.RecommendedAction = "冷却後に、ファン接続・埃詰まり・ヒートシンク密着・グリス・排気を点検してください。";
+                return result;
+            }
+
+            if (load.Count < 5 || !loadEnd.HasValue)
             {
                 SetUnknown(result, "判定不能", "CPU温度または負荷工程のデータが不足しています。");
                 result.RecommendedAction = "管理者として再起動し、センサー一覧でCPU温度が取得できることを確認してください。";
@@ -61,18 +72,10 @@ namespace Mknk.LaptopFanChecker
             double maxTemp = result.MaximumTemperatureC.Value;
             double baselineTemp = result.BaselineTemperatureC.HasValue ? result.BaselineTemperatureC.Value : load.Where(s => s.TemperatureC.HasValue).Select(s => s.TemperatureC.Value).First();
             double tempRise = maxTemp - baselineTemp;
+            bool sustainedHeat = loadEnd.Value >= baselineTemp + 4.0 &&
+                Maximum(load, s => s.TemperatureC) - loadEnd.Value < 4.0;
             double coolDrop = result.CooldownDropC.HasValue ? result.CooldownDropC.Value : 0.0;
             double slope = result.LoadEndTemperatureSlopePerSecond.HasValue ? result.LoadEndTemperatureSlopePerSecond.Value : 0.0;
-
-            if (finalPhase == TestPhase.SafetyStop || maxTemp >= safetyCutoffC)
-            {
-                result.Level = VerdictLevel.Suspect;
-                result.Verdict = "要点検：高温保護停止";
-                result.Basis = String.Format("CPU温度が保護停止値 {0:0}℃ に到達しました（最高 {1:0.0}℃）。", safetyCutoffC, maxTemp);
-                result.Limitation = "設定した保護値による停止であり、故障を確定するものではありません。CPU固有のTjMaxやメーカー仕様を確認してください。";
-                result.RecommendedAction = "冷却後に、ファン接続・埃詰まり・ヒートシンク密着・グリス・排気を点検してください。";
-                return result;
-            }
 
             if (abnormalNoise)
             {
@@ -92,19 +95,7 @@ namespace Mknk.LaptopFanChecker
                 bool rotating = maxFan > 0.0;
                 bool responded = (maxFan >= 500.0 && fanIncrease >= 200.0) || (baselineFan < 100.0 && maxFan >= 600.0);
                 bool coolingResponse = coolDrop >= 3.0;
-                bool stabilized = slope <= 0.12 && maxTemp <= safetyCutoffC - 3.0;
-
-                if (rotating && (responded || coolingResponse || stabilized))
-                {
-                    result.Level = VerdictLevel.Normal;
-                    result.Verdict = "正常傾向：回転数を直接確認";
-                    result.Basis = String.Format(
-                        "負荷中に最大 {0:0} RPM を検出。待機時から {1:+0;-0;0} RPM、冷却工程で {2:0.0}℃低下しました。",
-                        maxFan, fanIncrease, coolDrop);
-                    result.Limitation = "単回テストです。断続故障、異音、長時間負荷時の性能までは保証しません。";
-                    result.RecommendedAction = "検査記録を保存し、異音がなければ通常のPC再生工程へ進めます。";
-                    return result;
-                }
+                bool stabilized = sustainedHeat && slope <= 0.12 && maxTemp <= safetyCutoffC - 3.0;
 
                 if (!rotating && maxTemp >= 80.0)
                 {
@@ -115,6 +106,20 @@ namespace Mknk.LaptopFanChecker
                         maxTemp, tempRise);
                     result.Limitation = "ECやBIOSがRPMを正しく公開しない機種では、実際に回転していても0 RPMと表示されることがあります。";
                     result.RecommendedAction = "排気の風と作動音を確認し、BIOS診断またはメーカー診断も併用してください。";
+                    return result;
+                }
+
+                if (HoldForPowerConditions(load, result)) return result;
+
+                if (rotating && (responded || coolingResponse || stabilized))
+                {
+                    result.Level = VerdictLevel.Normal;
+                    result.Verdict = "正常傾向：回転数を直接確認";
+                    result.Basis = String.Format(
+                        "負荷中に最大 {0:0} RPM を検出。待機時から {1:+0;-0;0} RPM、冷却工程で {2:0.0}℃低下しました。",
+                        maxFan, fanIncrease, coolDrop);
+                    result.Limitation = "単回テストです。断続故障、異音、長時間負荷時の性能までは保証しません。";
+                    result.RecommendedAction = "検査記録を保存し、異音がなければ通常のPC再生工程へ進めます。";
                     return result;
                 }
 
@@ -129,10 +134,14 @@ namespace Mknk.LaptopFanChecker
             }
 
             bool indirectCooling = coolDrop >= 4.0;
-            bool indirectStable = slope <= 0.08 && maxTemp < 88.0;
+            bool indirectStable = sustainedHeat && slope <= 0.08 && maxTemp < 88.0;
             bool manualSupport = airflowIncreaseConfirmed && coolDrop >= 2.0;
 
-            if ((maxTemp >= safetyCutoffC - 3.0 && coolDrop < 2.0) || (maxTemp > 88.0 && slope > 0.18))
+            // An early peak can resolve during load. Persistent heat (including a late
+            // peak during cooldown) still takes precedence over power warnings.
+            bool stayedHot = maxTemp >= safetyCutoffC - 3.0 &&
+                maxTemp - (result.CooldownEndTemperatureC ?? maxTemp) < 2.0;
+            if (stayedHot || (loadEnd.Value >= safetyCutoffC - 3.0 && coolDrop < 2.0) || (maxTemp > 88.0 && slope > 0.18))
             {
                 result.Level = VerdictLevel.Suspect;
                 result.Verdict = "要点検：冷却不足の疑い（間接判定）";
@@ -143,6 +152,8 @@ namespace Mknk.LaptopFanChecker
                 result.RecommendedAction = "排気と作動音を確認後、埃詰まり・グリス・ヒートシンク密着・ファン接続を点検してください。";
                 return result;
             }
+
+            if (HoldForPowerConditions(load, result)) return result;
 
             if (indirectCooling || indirectStable || manualSupport)
             {
@@ -166,6 +177,20 @@ namespace Mknk.LaptopFanChecker
             result.Limitation = "EC・BIOS・マザーボードがCPUファンのRPMを公開しない構成では、ソフトウェアだけでは限界があります。";
             result.RecommendedAction = "精密テストを行い、排気・作動音・BIOS診断を併用してください。";
             return result;
+        }
+
+        private static bool HoldForPowerConditions(List<TelemetrySample> load, EvaluationResult result)
+        {
+            string reason = PowerMetrics.FindRestriction(load);
+            if (reason == null) return false;
+            result.Level = VerdictLevel.Caution;
+            result.Verdict = "判定保留：電力制限の可能性";
+            result.Basis = reason;
+            if (result.DirectRpmAssessment)
+                result.Basis += String.Format(" ファン最大 {0:0} RPM。", result.MaximumFanRpm);
+            result.Limitation = "発熱量が減ると温度も下がるため、冷却性能は判定できません。";
+            result.RecommendedAction = "AC接続と電源モードを確認し、同じ負荷で再検査してください。";
+            return true;
         }
 
         private static void SetUnknown(EvaluationResult result, string verdict, string basis)
