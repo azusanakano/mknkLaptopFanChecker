@@ -38,8 +38,13 @@ internal static class FanTestSessionTests
         var result = run.Evaluate(true, false, 4);
         assert(result.Level == VerdictLevel.Normal && result.SafetyCutoffC == 92, "original cutoff governs the result");
         assert(run.Evaluate(false, true, 4).Level == VerdictLevel.Suspect, "observations still update the verdict");
-        assert(run.Evaluate(true, false, 8).Level == VerdictLevel.Caution &&
+        var partial = run.Evaluate(true, false, 8);
+        assert(partial.Level == VerdictLevel.Caution &&
             run.Evaluate(false, true, 8).Level == VerdictLevel.Suspect, "partial CPU coverage cannot pass or hide an abnormality");
+        assert(partial.RecommendedAction.Contains("再検査") && partial.Limitation.Contains("4/8"),
+            "the recommendation for partial CPU coverage asks for a retest");
+        assert(run.Evaluate(false, true, 8).RecommendedAction == run.Evaluate(false, true, 4).RecommendedAction,
+            "partial CPU coverage preserves the abnormal noise recommendation");
 
         foreach (SensorSnapshot invalid in new[] { null, Reading(null), Reading(Double.NaN), Reading(Double.PositiveInfinity),
             Reading(0), Reading(-1), Reading(60, false) })

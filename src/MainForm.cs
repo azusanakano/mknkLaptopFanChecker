@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Diagnostics;
 using System.Drawing;
 using System.Media;
 using System.Windows.Forms;
@@ -12,15 +10,12 @@ namespace Mknk.LaptopFanChecker
         private readonly ISensorReader _reader;
         private readonly bool _startupMonitorMode;
         private readonly bool _demoMode;
-        private readonly HeatAnomalyDetector _heatDetector;
+        private readonly MonitoringSession _monitoring = new MonitoringSession();
         private readonly AppSettings _settings;
-        private readonly List<TelemetrySample> _monitorSamples;
-        private readonly List<TelemetrySample> _heatHistory;
         private readonly Timer _timer;
         private readonly NotifyIcon _trayIcon;
         private readonly Icon _applicationIcon;
 
-        private readonly Stopwatch _monitorClock = Stopwatch.StartNew();
         private bool _closing;
         private SensorSnapshot _lastSnapshot;
         private bool _allowExit;
@@ -32,10 +27,7 @@ namespace Mknk.LaptopFanChecker
             _reader = reader;
             _startupMonitorMode = startupMonitorMode;
             _demoMode = demoMode;
-            _heatDetector = new HeatAnomalyDetector();
             _settings = AppSettings.Load();
-            _monitorSamples = new List<TelemetrySample>();
-            _heatHistory = new List<TelemetrySample>();
 
             Text = AppInfo.ProductName + " " + AppInfo.VersionLabel + (_demoMode ? " [デモ]" : "");
             _applicationIcon = LoadApplicationIcon();
@@ -137,53 +129,68 @@ namespace Mknk.LaptopFanChecker
         private HeatAlert RefreshSensors()
         {
             UpdateSmartBoost();
-            SensorSnapshot snapshot = null;
-            try
-            {
-                snapshot = _reader.Read();
-                _statusLabel.Text = snapshot == null ? "センサー情報を取得できません。" :
-                    String.IsNullOrWhiteSpace(snapshot.Error) ? "センサー更新: " + snapshot.Timestamp.ToString("HH:mm:ss") :
-                    "注意: " + snapshot.Error;
-            }
-            catch (Exception ex)
-            {
-                _statusLabel.Text = "センサー取得エラー: " + ex.Message;
-            }
-
+            bool hadTemperature = _lastSnapshot != null && _lastSnapshot.HasUsableTemperature;
+            SensorSnapshot snapshot = ReadSensors();
             _lastSnapshot = snapshot;
             HeatAlert alert = null;
             if (IsTestActive())
                 RecordTestSample(snapshot, _testClock.Elapsed.TotalSeconds);
-            else if (snapshot != null)
-                alert = RecordMonitoringSample(snapshot);
+            else
+            {
+                alert = _monitoring.Record(snapshot, _settings);
+                // A finished test keeps its chart and verdict when monitoring resumes.
+                if (_test == null)
+                {
+                    _chart.SetSamples(_monitoring.Samples);
+                    if (!hadTemperature || !snapshot.HasUsableTemperature)
+                        ShowMonitoringStatus(snapshot);
+                }
+            }
 
             UpdateMetrics(_lastSnapshot);
             if (alert != null) HandleHeatAlert(alert, snapshot);
             return alert;
         }
 
-        private HeatAlert RecordMonitoringSample(SensorSnapshot snapshot)
+        private SensorSnapshot ReadSensors()
         {
-            TelemetrySample monitoringSample = snapshot.ToSample(TestPhase.Monitoring, _monitorClock.Elapsed.TotalSeconds);
-            _monitorSamples.Add(monitoringSample);
-            while (_monitorSamples.Count > 300)
-                _monitorSamples.RemoveAt(0);
-            if (_test == null)
-                _chart.SetSamples(_monitorSamples);
+            try
+            {
+                SensorSnapshot snapshot = _reader.Read();
+                if (snapshot != null)
+                {
+                    _statusLabel.Text = String.IsNullOrWhiteSpace(snapshot.Error)
+                        ? "センサー更新: " + snapshot.Timestamp.ToString("HH:mm:ss")
+                        : "注意: " + snapshot.Error;
+                    return snapshot;
+                }
+                _statusLabel.Text = "センサー情報を取得できません。";
+            }
+            catch (Exception ex)
+            {
+                _statusLabel.Text = "センサー取得エラー: " + ex.Message;
+            }
+            // Keep a missing point so the graph cannot draw a line across a failed read.
+            return new SensorSnapshot();
+        }
 
-            if (!snapshot.HasUsableTemperature && _test == null)
+        private void ShowMonitoringStatus(SensorSnapshot snapshot)
+        {
+            if (snapshot != null && !snapshot.HasUsableTemperature)
             {
                 string reason = String.IsNullOrWhiteSpace(snapshot.TemperatureFailureReason)
                     ? "CPU温度センサーを取得できません。"
                     : snapshot.TemperatureFailureReason;
                 SetResultDisplay(VerdictLevel.Caution, "CPU温度を取得できません", reason,
                     "［温度取得を再検出・修復］を実行し、必要な場合はPCを再起動してください。");
+                return;
             }
 
-            _heatHistory.Add(monitoringSample);
-            DateTime cutoff = snapshot.Timestamp.AddMinutes(-10);
-            _heatHistory.RemoveAll(s => s.Timestamp < cutoff);
-            return _heatDetector.Check(_heatHistory, snapshot, _settings);
+            bool enabled = _settings.HeatMonitoringEnabled;
+            SetResultDisplay(VerdictLevel.Unknown, enabled ? "常時監視中" : "異常発熱の通知は停止中",
+                enabled ? "CPU温度を監視しています。自動テストを実行すると、ファン応答を判定します。"
+                        : "測定値は表示します。異常発熱の通知と記録は行いません。",
+                "CPUファンのRPMが未特定の場合は、温度から間接判定します。");
         }
 
         private void HandleHeatAlert(HeatAlert alert, SensorSnapshot snapshot)
@@ -292,6 +299,7 @@ namespace Mknk.LaptopFanChecker
 
         private SensorSnapshot ReloadSensors()
         {
+            _monitoring.ResetHeatHistory();
             _reader.Reload();
             _lastSnapshot = _reader.Read();
             UpdateMetrics(_lastSnapshot);

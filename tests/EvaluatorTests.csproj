@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="FanTestSessionTests.cs" />
+    <Compile Include="MonitoringSessionTests.cs" />
     <Compile Include="SmartBoostTests.cs" />
     <Compile Include="CoolingCompatibilityTests.cs" />
     <Compile Include="..\src\CoolingSensorSelection.cs" Link="CoolingSensorSelection.cs" />
@@ -23,6 +24,7 @@
     <Compile Include="..\src\Evaluator.cs" Link="Evaluator.cs" />
     <Compile Include="..\src\FanTestSession.cs" Link="FanTestSession.cs" />
     <Compile Include="..\src\HeatMonitoring.cs" Link="HeatMonitoring.cs" />
+    <Compile Include="..\src\MonitoringSession.cs" Link="MonitoringSession.cs" />
     <Compile Include="..\src\ReportWriter.cs" Link="ReportWriter.cs" />
     <Compile Include="..\src\SensorDiagnostics.cs" Link="SensorDiagnostics.cs" />
   </ItemGroup>

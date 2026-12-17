@@ -29,6 +29,7 @@ namespace Mknk.LaptopFanChecker
 
     public sealed class HeatAnomalyDetector
     {
+        internal const int MaxSampleIntervalSeconds = 3;
         private readonly Dictionary<HeatAlertKind, DateTime> _lastAlerts = new Dictionary<HeatAlertKind, DateTime>();
 
         public HeatAlert Check(IList<TelemetrySample> history, SensorSnapshot current, AppSettings settings)
@@ -82,7 +83,7 @@ namespace Mknk.LaptopFanChecker
             bool critical, string title, string message)
         {
             DateTime previous;
-            if (_lastAlerts.TryGetValue(kind, out previous) &&
+            if (_lastAlerts.TryGetValue(kind, out previous) && current.Timestamp >= previous &&
                 (current.Timestamp - previous).TotalMinutes < settings.RepeatSuppressionMinutes)
                 return null;
 
@@ -108,7 +109,7 @@ namespace Mknk.LaptopFanChecker
 
         private static bool HasCoverage(IList<TelemetrySample> values, int requiredSeconds)
         {
-            return values.Count >= Math.Max(3, requiredSeconds / 3) &&
+            return values.Count >= Math.Max(3, requiredSeconds / MaxSampleIntervalSeconds) &&
                 (values[values.Count - 1].Timestamp - values[0].Timestamp).TotalSeconds >= requiredSeconds * 0.8;
         }
     }

@@ -14,6 +14,7 @@ internal static class EvaluatorTests
         {
             DirectRpmNormal();
             FanTestSessionTests.Run(Assert);
+            MonitoringSessionTests.Run(Assert);
             ZeroRpmHotIsSuspect();
             IndirectCoolingIsNormalTrend();
             CoolingStartsAtLoadEnd();
@@ -275,6 +276,10 @@ internal static class EvaluatorTests
         HeatAlert first = detector.Check(new List<TelemetrySample>(), Snapshot(now, 94, 20, 3200), settings);
         HeatAlert second = detector.Check(new List<TelemetrySample>(), Snapshot(now.AddSeconds(1), 94, 20, 3200), settings);
         Assert(first != null && second == null, "absolute alert suppression");
+        Assert(detector.Check(new List<TelemetrySample>(), Snapshot(now.AddMinutes(10), 94, 20, 3200), settings) != null,
+            "absolute alert can repeat when suppression expires");
+        Assert(detector.Check(new List<TelemetrySample>(), Snapshot(now.AddMinutes(-30), 94, 20, 3200), settings) != null,
+            "a backward clock adjustment cannot suppress a new high temperature indefinitely");
     }
 
     private static void SustainedHeatAlert()

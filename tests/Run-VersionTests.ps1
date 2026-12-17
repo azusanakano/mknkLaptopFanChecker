@@ -14,7 +14,10 @@ $version = $Matches[1]
 if ($BaseCommit -and $BaseCommit -notmatch '^0+$') {
     git -C $root diff --quiet $BaseCommit -- src native-launcher-source app.manifest App.config mknkLaptopFanChecker.csproj app.ico
     if ($LASTEXITCODE -gt 1) { throw 'Failed to compare application sources.' }
-    if ($LASTEXITCODE -eq 1) {
+    $changed = $LASTEXITCODE -eq 1
+    $newSources = git -C $root ls-files --others --exclude-standard -- 'src/*.cs' 'native-launcher-source/*.cpp' 'native-launcher-source/*.rc' 'native-launcher-source/*.manifest'
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to list untracked application sources.' }
+    if ($changed -or $newSources) {
         $oldSource = git -C $root show "$($BaseCommit):src/AppInfo.cs" | Out-String
         if ($oldSource -match $versionPattern -and [version]$version -le [version]$Matches[1]) {
             throw 'Application changes need a new version. Run ./Update-Version.ps1 and rebuild both executables.'
@@ -39,5 +42,24 @@ if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { 
 if ($PackagePath) {
     $zip = Get-Item -LiteralPath $PackagePath
     if ($zip.Name -ne "NekoSystem-PCFanChecker-$version-win64.zip") { throw 'Package name does not match the build.' }
+    # Compare the actual packaged files. A renamed ZIP can still contain an older build.
+    $archive = [IO.Compression.ZipFile]::OpenRead($zip.FullName)
+    try {
+        $entries = @{}
+        foreach ($entry in $archive.Entries) {
+            if ($entry.Name) { $entries.Add($entry.FullName.Replace('\', '/'), $entry) }
+        }
+        foreach ($file in 'mknkLaptopFanChecker.exe', 'runtime/mknkLaptopFanChecker.exe',
+                'runtime/mknkLaptopFanChecker.exe.config', 'README.md', 'RELEASE_NOTES.md') {
+            $entry = $entries["$($zip.BaseName)/$file"]
+            if (!$entry) { throw "Missing package file: $file" }
+            $stream = $entry.Open()
+            try { $hash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
+            finally { $stream.Dispose() }
+            if ($hash -ne (Get-FileHash -LiteralPath (Join-Path $root $file) -Algorithm SHA256).Hash) {
+                throw "Package file does not match the build: $file"
+            }
+        }
+    } finally { $archive.Dispose() }
 }
 Write-Host "PASS: product version $version"

@@ -279,26 +279,24 @@ namespace Mknk.LaptopFanChecker
                 Dock = DockStyle.Top,
                 Height = 36,
                 Font = new Font("Yu Gothic UI", 15F, FontStyle.Bold),
-                ForeColor = TextPrimary,
-                Text = "常時監視中"
+                ForeColor = TextPrimary
             };
             _resultBasis = new Label
             {
                 Dock = DockStyle.Top,
                 Height = 40,
-                ForeColor = TextPrimary,
-                Text = "CPU温度を監視しています。自動テストを実行すると、ファン応答を判定します。"
+                ForeColor = TextPrimary
             };
             _resultLimit = new Label
             {
                 Dock = DockStyle.Fill,
                 ForeColor = TextSecondary,
-                Text = "CPUファンのRPMが未特定の場合は、温度から間接判定します。",
                 AutoEllipsis = true
             };
             _resultPanel.Controls.Add(_resultLimit);
             _resultPanel.Controls.Add(_resultBasis);
             _resultPanel.Controls.Add(_resultTitle);
+            ShowMonitoringStatus(null);
             panel.Controls.Add(_resultPanel, 0, 1);
             return panel;
         }
@@ -375,6 +373,8 @@ namespace Mknk.LaptopFanChecker
             _heatMonitorCheck.CheckedChanged += delegate
             {
                 _settings.HeatMonitoringEnabled = _heatMonitorCheck.Checked;
+                _monitoring.ResetHeatHistory();
+                if (_test == null) ShowMonitoringStatus(_lastSnapshot);
                 SaveSettingsSafely();
                 UpdateMonitorCard();
             };

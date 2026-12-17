@@ -71,7 +71,7 @@ namespace Mknk.LaptopFanChecker
                     (_demoMode ? "デモ用の測定値で検査を再現します。続行しますか？" : "CPUへ設定した負荷を掛けます。続行しますか？"),
                     "安全確認", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 if (prepared != DialogResult.Yes) return;
-                if (_lastSnapshot == null || _lastSnapshot.PowerMode == mode) break;
+                if (_lastSnapshot == null || !_lastSnapshot.HasUsableTemperature || _lastSnapshot.PowerMode == mode) break;
             }
 
             // Modal confirmations keep the sensor timer running. Recheck its latest result.
@@ -89,7 +89,7 @@ namespace Mknk.LaptopFanChecker
         {
             _test = new FanTestSession(_lastSnapshot, SelectedDurations(), SelectedLoadPercent(), (double)_safetyCutoff.Value);
             _testClock.Restart();
-            _heatHistory.Clear();
+            _monitoring.ResetHeatHistory();
             _evaluation = null;
             _airflowCheck.Checked = false;
             _noiseCheck.Checked = false;
@@ -153,7 +153,6 @@ namespace Mknk.LaptopFanChecker
             }
             else
             {
-                _heatHistory.Clear();
                 SetTestControls(false);
                 Reevaluate();
             }

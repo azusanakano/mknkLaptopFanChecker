@@ -65,4 +65,6 @@ Get-ChildItem $stage -File -Recurse |
     } | Set-Content $checksumPath -Encoding ascii
 
 Compress-Archive -Path $stage -DestinationPath $archive -CompressionLevel Optimal
+$zipHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+"$zipHash  $packageName.zip" | Set-Content -LiteralPath ($archive + '.sha256') -Encoding ascii
 Write-Host "Created: $archive"

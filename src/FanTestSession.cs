@@ -85,6 +85,7 @@ namespace Mknk.LaptopFanChecker
                 {
                     result.Level = VerdictLevel.Caution;
                     result.Verdict = "部分検査：負荷対象が一部CPUのみ";
+                    result.RecommendedAction = "CPU全体に負荷を掛けられる環境で再検査し、排気と異音も確認してください。";
                 }
             }
             return result;
