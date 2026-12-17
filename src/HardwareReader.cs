@@ -45,7 +45,6 @@ namespace Mknk.LaptopFanChecker
         private readonly Computer _computer;
         private bool _opened;
         private string _openError;
-        private string _lastTemperatureFailureReason;
         private List<SensorRecord> _lastRecords;
         private readonly CoolingSensorSelection _coolingSensors = new CoolingSensorSelection();
         private readonly WindowsPowerModeMonitor _powerMode = new WindowsPowerModeMonitor();
@@ -59,7 +58,6 @@ namespace Mknk.LaptopFanChecker
             Profile = LoadSystemProfile();
             _lastRecords = new List<SensorRecord>();
             _openError = String.Empty;
-            _lastTemperatureFailureReason = String.Empty;
             _computer = new Computer
             {
                 IsCpuEnabled = true,
@@ -81,7 +79,6 @@ namespace Mknk.LaptopFanChecker
             lock (_sync)
             {
                 SensorSnapshot snapshot = new SensorSnapshot();
-                snapshot.Timestamp = DateTime.Now;
                 Version installedDriver = SensorDriverManager.InstalledVersion();
                 snapshot.LowLevelDriverInstalled = installedDriver != null;
                 snapshot.LowLevelDriverVersion = installedDriver == null ? "未導入" : installedDriver.ToString();
@@ -115,7 +112,6 @@ namespace Mknk.LaptopFanChecker
                 snapshot.CpuPackagePowerW = PowerMetrics.PackageWatts(records, Profile.CpuSocketCount);
                 if (_pl1 != null && snapshot.LowLevelDriverLoaded)
                     snapshot.DynamicPl1W = _pl1.ReadWatts();
-                _lastReading = snapshot;
                 _coolingSensors.SelectFan(records, snapshot);
 
                 if (!snapshot.TemperatureC.HasValue)
@@ -132,9 +128,8 @@ namespace Mknk.LaptopFanChecker
 
                 if (!snapshot.TemperatureC.HasValue)
                 {
-                    int cpuTemperatureSensorCount = records.Count(r =>
-                        EqualsIgnoreCase(r.SensorType, "Temperature") &&
-                        EqualsIgnoreCase(r.HardwareType, "Cpu"));
+                    int cpuTemperatureSensorCount = records.Count(r => r.IsCpu &&
+                        String.Equals(r.SensorType, "Temperature", StringComparison.OrdinalIgnoreCase));
                     snapshot.TemperatureFailureReason = SensorDiagnostics.ExplainMissingTemperature(
                         installedDriver,
                         SensorDriverManager.MinimumSupportedVersion,
@@ -143,16 +138,12 @@ namespace Mknk.LaptopFanChecker
                         cpuTemperatureSensorCount);
                     snapshot.TemperatureSensorName = snapshot.TemperatureFailureReason;
                     snapshot.Error = AppendError(snapshot.Error, snapshot.TemperatureFailureReason);
-                    _lastTemperatureFailureReason = snapshot.TemperatureFailureReason;
-                }
-                else
-                {
-                    _lastTemperatureFailureReason = String.Empty;
                 }
 
                 if (!snapshot.CpuLoadPercent.HasValue)
                     snapshot.CpuLoadPercent = ReadWmiCpuLoad();
 
+                _lastReading = snapshot;
                 return snapshot;
             }
         }
@@ -168,7 +159,7 @@ namespace Mknk.LaptopFanChecker
                 builder.AppendLine("CPU: " + Profile.CpuName);
                 builder.AppendLine("CPU構成（Windows）: " + Profile.CpuTopologyText);
                 builder.AppendLine("CPU基本速度（Windows ProcessorInformation）: " + Profile.CpuBaseSpeedText);
-                builder.AppendLine("CPU実働速度（コア平均）: " + CpuClockMetrics.FormatGHz(CpuClockMetrics.SelectGHz(_lastRecords)));
+                builder.AppendLine("CPU実働速度（コア平均）: " + CpuClockMetrics.FormatGHz(_lastReading == null ? null : _lastReading.CpuClockGHz));
                 if (_lastReading != null)
                 {
                     builder.AppendLine("Windows 電源モード: " + PowerMetrics.FormatMode(_lastReading.PowerMode));
@@ -180,8 +171,8 @@ namespace Mknk.LaptopFanChecker
                 builder.AppendLine("PawnIO必要版: " + SensorDriverManager.MinimumSupportedVersion);
                 builder.AppendLine("PawnIO導入版: " + (installedDriver == null ? "未導入" : installedDriver.ToString()));
                 builder.AppendLine("PawnIO接続: " + (SensorDriverManager.IsLoaded() ? "成功" : "失敗"));
-                if (!String.IsNullOrWhiteSpace(_lastTemperatureFailureReason))
-                    builder.AppendLine("温度取得診断: " + _lastTemperatureFailureReason);
+                if (_lastReading != null && !String.IsNullOrWhiteSpace(_lastReading.TemperatureFailureReason))
+                    builder.AppendLine("温度取得診断: " + _lastReading.TemperatureFailureReason);
                 if (!String.IsNullOrWhiteSpace(_openError))
                     builder.AppendLine("初期化メモ: " + _openError);
                 builder.AppendLine();
@@ -209,20 +200,11 @@ namespace Mknk.LaptopFanChecker
         {
             lock (_sync)
             {
-                if (_pl1 != null) _pl1.Dispose();
-                _pl1 = null;
+                CloseHardware();
                 _lastReading = null;
-                if (_opened)
-                {
-                    try { _computer.Close(); }
-                    catch { }
-                }
-
-                _opened = false;
                 _openError = String.Empty;
                 _lastRecords.Clear();
                 _coolingSensors.Reset();
-                _lastTemperatureFailureReason = String.Empty;
 
                 Version installedDriver = SensorDriverManager.InstalledVersion();
                 if (installedDriver == null)
@@ -266,21 +248,25 @@ namespace Mknk.LaptopFanChecker
             lock (_sync)
             {
                 _powerMode.Dispose();
-                if (_pl1 != null) _pl1.Dispose();
-                _pl1 = null;
-                if (_opened)
-                {
-                    try { _computer.Close(); }
-                    catch { }
-                    _opened = false;
-                }
+                CloseHardware();
             }
+        }
+
+        private void CloseHardware()
+        {
+            if (_pl1 != null) _pl1.Dispose();
+            _pl1 = null;
+            if (!_opened) return;
+            try { _computer.Close(); }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
+            finally { _opened = false; }
         }
 
         private static void CollectHardware(IHardware hardware, string path, List<SensorRecord> records)
         {
             foreach (ISensor sensor in hardware.Sensors)
             {
+                float? value = sensor.Value;
                 records.Add(new SensorRecord
                 {
                     HardwareType = hardware.HardwareType.ToString(),
@@ -290,17 +276,12 @@ namespace Mknk.LaptopFanChecker
                     Path = path,
                     SensorName = sensor.Name,
                     SensorType = sensor.SensorType.ToString(),
-                    Value = sensor.Value.HasValue ? (double?)sensor.Value.Value : null
+                    Value = value
                 });
             }
 
             foreach (IHardware subHardware in hardware.SubHardware)
                 CollectHardware(subHardware, path + " > " + subHardware.Name, records);
-        }
-
-        private static bool EqualsIgnoreCase(string left, string right)
-        {
-            return String.Equals(left, right, StringComparison.OrdinalIgnoreCase);
         }
 
         private static string AppendError(string existing, string message)
@@ -313,50 +294,36 @@ namespace Mknk.LaptopFanChecker
         private static SystemProfile LoadSystemProfile()
         {
             SystemProfile profile = new SystemProfile();
-            try
+            ReadFirstWmiRecord("SELECT Manufacturer, Model FROM Win32_ComputerSystem", item =>
             {
-                using (ManagementObjectSearcher searcher = new ManagementObjectSearcher("SELECT Manufacturer, Model FROM Win32_ComputerSystem"))
-                {
-                    foreach (ManagementObject item in searcher.Get())
-                    {
-                        profile.Manufacturer = Convert.ToString(item["Manufacturer"]).Trim();
-                        profile.Model = Convert.ToString(item["Model"]).Trim();
-                        break;
-                    }
-                }
-            }
-            catch { }
-
-            try
-            {
-                using (ManagementObjectSearcher searcher = new ManagementObjectSearcher("SELECT Name FROM Win32_Processor"))
-                {
-                    foreach (ManagementObject item in searcher.Get())
-                    {
-                        profile.CpuName = Convert.ToString(item["Name"]).Trim();
-                        break;
-                    }
-                }
-            }
-            catch { }
-
+                profile.Manufacturer = Convert.ToString(item["Manufacturer"]).Trim();
+                profile.Model = Convert.ToString(item["Model"]).Trim();
+            });
+            ReadFirstWmiRecord("SELECT Name FROM Win32_Processor", item =>
+                profile.CpuName = Convert.ToString(item["Name"]).Trim());
             profile.CpuBaseSpeedMHz = ReadWindowsPerformanceBaseSpeed();
             CpuTopologyReader.Populate(profile);
+            ReadFirstWmiRecord("SELECT Caption, Version FROM Win32_OperatingSystem", item =>
+                profile.OperatingSystem = (Convert.ToString(item["Caption"]) + " " + Convert.ToString(item["Version"])).Trim());
+            return profile;
+        }
 
+        private static void ReadFirstWmiRecord(string query, Action<ManagementObject> read)
+        {
+            // Optional profile fields are independent. A failed query leaves just its defaults.
             try
             {
-                using (ManagementObjectSearcher searcher = new ManagementObjectSearcher("SELECT Caption, Version FROM Win32_OperatingSystem"))
+                using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(query))
+                using (ManagementObjectCollection results = searcher.Get())
                 {
-                    foreach (ManagementObject item in searcher.Get())
+                    foreach (ManagementObject item in results)
                     {
-                        profile.OperatingSystem = (Convert.ToString(item["Caption"]) + " " + Convert.ToString(item["Version"])).Trim();
+                        using (item) read(item);
                         break;
                     }
                 }
             }
-            catch { }
-
-            return profile;
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
         }
 
         private static double? ReadWindowsPerformanceBaseSpeed()
@@ -392,8 +359,10 @@ namespace Mknk.LaptopFanChecker
                 ManagementScope scope = new ManagementScope(@"\\.\root\wmi");
                 ObjectQuery query = new ObjectQuery("SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature");
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(scope, query))
+                using (ManagementObjectCollection results = searcher.Get())
                 {
-                    foreach (ManagementObject item in searcher.Get())
+                    foreach (ManagementObject item in results)
+                    using (item)
                     {
                         if (item["CurrentTemperature"] == null)
                             continue;
@@ -415,9 +384,11 @@ namespace Mknk.LaptopFanChecker
             try
             {
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher("SELECT LoadPercentage FROM Win32_Processor"))
+                using (ManagementObjectCollection results = searcher.Get())
                 {
                     List<double> values = new List<double>();
-                    foreach (ManagementObject item in searcher.Get())
+                    foreach (ManagementObject item in results)
+                    using (item)
                     {
                         if (item["LoadPercentage"] != null)
                             values.Add(Convert.ToDouble(item["LoadPercentage"], CultureInfo.InvariantCulture));
@@ -447,103 +418,6 @@ namespace Mknk.LaptopFanChecker
 
             public void VisitSensor(ISensor sensor) { }
             public void VisitParameter(IParameter parameter) { }
-        }
-    }
-
-    public sealed class DemoSensorReader : ISensorReader
-    {
-        private readonly Random _random = new Random(3939);
-        private TestPhase _phase;
-        private DateTime _phaseStarted;
-        private double _temperature;
-        private double _fan;
-
-        public SystemProfile Profile { get; private set; }
-
-        public DemoSensorReader()
-        {
-            Profile = new SystemProfile
-            {
-                Manufacturer = "MKNK Demo",
-                Model = "PC Fan Test Model",
-                CpuName = "Demo CPU 8-Core",
-                CpuBaseSpeedMHz = 3200.0,
-                CpuSocketCount = 1,
-                CpuCoreCount = 8,
-                CpuLogicalProcessorCount = 16,
-                OperatingSystem = "Windows 11（デモ）"
-            };
-            _phase = TestPhase.Monitoring;
-            _phaseStarted = DateTime.Now;
-            _temperature = 47.0;
-            _fan = 0.0;
-        }
-
-        public SensorSnapshot Read()
-        {
-            double seconds = (DateTime.Now - _phaseStarted).TotalSeconds;
-            double targetTemp = 48.0;
-            double targetFan = 0.0;
-            double load = 7.0;
-
-            if (_phase == TestPhase.Idle)
-            {
-                targetTemp = 49.0;
-                targetFan = 0.0;
-                load = 8.0;
-            }
-            else if (_phase == TestPhase.Load)
-            {
-                targetTemp = Math.Min(82.0, 52.0 + seconds * 0.65);
-                targetFan = seconds < 5.0 ? 0.0 : Math.Min(3600.0, 500.0 + seconds * 85.0);
-                load = 82.0;
-            }
-            else if (_phase == TestPhase.Cooldown || _phase == TestPhase.Complete)
-            {
-                targetTemp = Math.Max(51.0, 78.0 - seconds * 0.55);
-                targetFan = Math.Max(500.0, 3000.0 - seconds * 55.0);
-                load = 6.0;
-            }
-
-            _temperature += (targetTemp - _temperature) * 0.28;
-            _fan += (targetFan - _fan) * 0.35;
-            double jitter = (_random.NextDouble() - 0.5) * 0.35;
-
-            return new SensorSnapshot
-            {
-                Timestamp = DateTime.Now,
-                TemperatureC = _temperature + jitter,
-                CpuLoadPercent = Math.Max(0.0, Math.Min(100.0, load + jitter * 4.0)),
-                CpuClockGHz = (_phase == TestPhase.Load ? 3.8 : 1.2) + jitter,
-                PowerMode = WindowsPowerMode.Balanced,
-                DynamicPl1W = 25,
-                CpuPackagePowerW = (_phase == TestPhase.Load ? 23 : 4) + jitter,
-                FanRpm = Math.Max(0.0, _fan + jitter * 35.0),
-                FanControlPercent = targetFan <= 0.0 ? 0.0 : Math.Min(100.0, targetFan / 40.0),
-                FanSensorAvailable = true,
-                TemperatureIsCpuDirect = true,
-                TemperatureSensorName = "CPU Package（デモ）",
-                FanSensorName = "CPU Fan（デモ）",
-                SensorSource = "内蔵デモセンサー"
-            };
-        }
-
-        public string GetRawSensorReport()
-        {
-            return "デモモード\r\nCPU > Temperature | CPU Package = simulated\r\nEC > Fan | CPU Fan = simulated\r\nCPU > Load | CPU Total = simulated\r\nCPU > Clock | CPU Core = simulated (MHz)\r\nCPU > Power | CPU Package = simulated (W)\r\n動的PL1 = 25 W（デモ）\r\n";
-        }
-
-        public void SetTestPhase(TestPhase phase)
-        {
-            _phase = phase;
-            _phaseStarted = DateTime.Now;
-        }
-
-        public void Dispose() { }
-
-        public string Reload()
-        {
-            return null;
         }
     }
 }

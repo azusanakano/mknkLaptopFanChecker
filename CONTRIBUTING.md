@@ -9,3 +9,9 @@ IssueやPull Requestでは、Windows 10/11の版、PC機種、CPU、再現手順
 3. `dotnet run --project tests/EvaluatorTests.csproj -c Release` が成功すること
 4. ランチャーが `libc++.dll` と `libunwind.dll` に依存しないこと
 5. 92℃の保護停止、監視専用起動、ゆりちゃんアイコンを損なわないこと
+
+## バージョン更新
+
+アプリの変更を届けるたびに、PowerShell 7 で `./Update-Version.ps1` を1回実行します。指定がなければパッチ番号が1つ上がります。明示する場合は `-Version` で新しい番号を指定します。同じ変更の再ビルドでは番号を維持します。
+
+リリースノートの先頭に変更内容を記載し、GUIとランチャーを再ビルドして `./Package-Release.ps1` を実行します。`./tests/Run-VersionTests.ps1 -BaseCommit (git rev-parse HEAD)` で、コミット前に現在のHEADに対する更新と番号の一致を確認できます。

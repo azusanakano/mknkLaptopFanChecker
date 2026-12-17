@@ -92,6 +92,22 @@ namespace Mknk.LaptopFanChecker
         }
     }
 
+    internal sealed class SensorRecord
+    {
+        public string HardwareIdentifier { get; set; }
+        public string Identifier { get; set; }
+        public string HardwareType { get; set; }
+        public string HardwareName { get; set; }
+        public string Path { get; set; }
+        public string SensorName { get; set; }
+        public string SensorType { get; set; }
+        public double? Value { get; set; }
+
+        public bool IsCpu { get { return String.Equals(HardwareType, "Cpu", StringComparison.OrdinalIgnoreCase); } }
+        public string HardwareKey { get { return HardwareIdentifier ?? Path ?? HardwareName ?? String.Empty; } }
+        public string SensorKey { get { return Identifier ?? (HardwareKey + "|" + SensorName); } }
+    }
+
     public sealed class SensorSnapshot
     {
         public DateTime Timestamp { get; set; }
@@ -124,6 +140,33 @@ namespace Mknk.LaptopFanChecker
             Error = String.Empty;
             LowLevelDriverVersion = "未導入";
             TemperatureFailureReason = String.Empty;
+        }
+
+        public bool HasUsableTemperature
+        {
+            get { return TemperatureC > 0 && TemperatureC < Double.PositiveInfinity; }
+        }
+
+        internal TelemetrySample ToSample(TestPhase phase, double elapsed)
+        {
+            return new TelemetrySample
+            {
+                Timestamp = this.Timestamp,
+                ElapsedSeconds = elapsed,
+                Phase = phase,
+                TemperatureC = HasUsableTemperature ? this.TemperatureC : null,
+                CpuLoadPercent = this.CpuLoadPercent,
+                CpuClockGHz = this.CpuClockGHz,
+                PowerMode = this.PowerMode,
+                DynamicPl1W = this.DynamicPl1W,
+                CpuPackagePowerW = this.CpuPackagePowerW,
+                FanRpm = this.FanRpm,
+                FanControlPercent = this.FanControlPercent,
+                FanSensorAvailable = this.FanSensorAvailable,
+                TemperatureSensorName = this.TemperatureSensorName,
+                FanSensorName = this.FanSensorName,
+                SensorSource = this.SensorSource
+            };
         }
     }
 

@@ -101,11 +101,11 @@ namespace Mknk.LaptopFanChecker
             public void UpdateValues(SensorSnapshot snapshot, AppSettings settings)
             {
                 snapshot = snapshot ?? new SensorSnapshot();
-                _tempValue.Text = snapshot.TemperatureC.HasValue ? snapshot.TemperatureC.Value.ToString("0.0") + " ℃" : "—";
-                _tempDetail.Text = snapshot.TemperatureC.HasValue
+                _tempValue.Text = snapshot.HasUsableTemperature ? snapshot.TemperatureC.Value.ToString("0.0") + " ℃" : "—";
+                _tempDetail.Text = snapshot.HasUsableTemperature
                     ? snapshot.TemperatureSensorName
                     : "未検出（修復ボタンを実行）";
-                _tempValue.ForeColor = !snapshot.TemperatureC.HasValue ? TextSecondary :
+                _tempValue.ForeColor = !snapshot.HasUsableTemperature ? TextSecondary :
                     snapshot.TemperatureC.Value >= settings.AbsoluteAlertC ? Red :
                     snapshot.TemperatureC.Value >= settings.SustainedAlertC ? Amber : Accent;
 
@@ -125,7 +125,6 @@ namespace Mknk.LaptopFanChecker
 
         private sealed class MetricOverlayForm : Form
         {
-            private readonly ContextMenuStrip _menu;
             private Point _dragOffset;
 
             public CpuMetricCards Cards { get; private set; }
@@ -146,10 +145,6 @@ namespace Mknk.LaptopFanChecker
                 BackColor = Color.Fuchsia;
                 TransparencyKey = BackColor;
                 Opacity = 0.90;
-
-                _menu = new ContextMenuStrip();
-                _menu.Items.Add("通常画面に戻す", null, delegate { Close(); });
-                ContextMenuStrip = _menu;
 
                 TableLayoutPanel table = NewMetricCardTable(4);
                 table.BackColor = BackColor;
@@ -174,7 +169,6 @@ namespace Mknk.LaptopFanChecker
 
             private void EnableCardInteraction(Control control)
             {
-                control.ContextMenuStrip = _menu;
                 control.MouseDown += delegate(object sender, MouseEventArgs e)
                 {
                     if (e.Button == MouseButtons.Left)
@@ -182,6 +176,11 @@ namespace Mknk.LaptopFanChecker
                         _dragOffset = PointToClient(Cursor.Position);
                         Capture = true;
                     }
+                };
+                control.MouseUp += delegate(object sender, MouseEventArgs e)
+                {
+                    if (e.Button == MouseButtons.Right)
+                        Close();
                 };
             }
 
@@ -203,13 +202,6 @@ namespace Mknk.LaptopFanChecker
                     return true;
                 }
                 return base.ProcessCmdKey(ref msg, keyData);
-            }
-
-            protected override void Dispose(bool disposing)
-            {
-                if (disposing)
-                    _menu.Dispose();
-                base.Dispose(disposing);
             }
         }
     }

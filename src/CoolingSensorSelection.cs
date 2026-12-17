@@ -11,11 +11,11 @@ namespace Mknk.LaptopFanChecker
 
         public static void SelectTemperature(IList<SensorRecord> records, SensorSnapshot snapshot)
         {
-            List<SensorRecord> candidates = records.Where(r => Is(r.HardwareType, "Cpu") && Is(r.SensorType, "Temperature") &&
+            List<SensorRecord> candidates = records.Where(r => r.IsCpu && Is(r.SensorType, "Temperature") &&
                 Valid(r.Value, 0.01, 125.99) && !Contains(r.SensorName, "distance") && !Contains(r.SensorName, "tjmax")).ToList();
             // Tctl can include a control offset. Prefer the actual die temperature on the same CPU.
-            HashSet<string> hasTdie = new HashSet<string>(candidates.Where(r => Contains(r.SensorName, "tdie")).Select(HardwareKey));
-            SensorRecord selected = candidates.Where(r => !(Contains(r.SensorName, "tctl") && !Contains(r.SensorName, "tdie") && hasTdie.Contains(HardwareKey(r))))
+            HashSet<string> hasTdie = new HashSet<string>(candidates.Where(r => Contains(r.SensorName, "tdie")).Select(r => r.HardwareKey));
+            SensorRecord selected = candidates.Where(r => !(Contains(r.SensorName, "tctl") && !Contains(r.SensorName, "tdie") && hasTdie.Contains(r.HardwareKey)))
                 .OrderByDescending(r => r.Value.Value).FirstOrDefault();
             if (selected == null) return;
             snapshot.TemperatureC = selected.Value;
@@ -27,7 +27,7 @@ namespace Mknk.LaptopFanChecker
         {
             double sum = 0.0;
             int weights = 0;
-            foreach (IGrouping<string, SensorRecord> cpu in records.Where(r => Is(r.HardwareType, "Cpu") && Is(r.SensorType, "Load") && Valid(r.Value, 0, 100.5)).GroupBy(HardwareKey))
+            foreach (IGrouping<string, SensorRecord> cpu in records.Where(r => r.IsCpu && Is(r.SensorType, "Load") && Valid(r.Value, 0, 100.5)).GroupBy(r => r.HardwareKey))
             {
                 SensorRecord total = cpu.FirstOrDefault(r => Contains(r.SensorName, "total"));
                 List<SensorRecord> cores = cpu.Where(r => Contains(r.SensorName, "core") && !Contains(r.SensorName, "max") && !Contains(r.SensorName, "average")).ToList();
@@ -41,16 +41,16 @@ namespace Mknk.LaptopFanChecker
 
         public void SelectFan(IList<SensorRecord> records, SensorSnapshot snapshot)
         {
-            List<SensorRecord> candidates = records.Where(r => Is(r.SensorType, "Fan") && IsCpuFan(r)).OrderBy(SensorKey, StringComparer.Ordinal).ToList();
+            List<SensorRecord> candidates = records.Where(r => Is(r.SensorType, "Fan") && IsCpuFan(r)).OrderBy(r => r.SensorKey, StringComparer.Ordinal).ToList();
             if (_fanKey == null && candidates.Count > 0)
-                _fanKey = SensorKey(candidates[0]);
-            SensorRecord selected = candidates.FirstOrDefault(r => SensorKey(r) == _fanKey);
+                _fanKey = candidates[0].SensorKey;
+            SensorRecord selected = candidates.FirstOrDefault(r => r.SensorKey == _fanKey);
             if (selected == null || !Valid(selected.Value, 0, 30000)) return;
             snapshot.FanSensorAvailable = true;
             snapshot.FanRpm = selected.Value;
             snapshot.FanSensorName = selected.SensorName + " / " + selected.HardwareName;
             SensorRecord control = records.FirstOrDefault(r => Is(r.SensorType, "Control") &&
-                HardwareKey(r) == HardwareKey(selected) && Is(r.SensorName, selected.SensorName) && Valid(r.Value, 0, 100));
+                r.HardwareKey == selected.HardwareKey && Is(r.SensorName, selected.SensorName) && Valid(r.Value, 0, 100));
             if (control != null) snapshot.FanControlPercent = control.Value;
         }
 
@@ -60,11 +60,9 @@ namespace Mknk.LaptopFanChecker
             if (Contains(record.HardwareType, "gpu") || name.Contains("gpu") || name.Contains("pump") || name.Contains("ポンプ") ||
                 name.Contains("chassis") || name.Contains("case") || name.Contains("system") || name.Contains("sys") || name.Contains("psu") || name.Contains("aio"))
                 return false;
-            return name.StartsWith("cpu", StringComparison.Ordinal) || name.StartsWith("processor", StringComparison.Ordinal) || Is(record.HardwareType, "Cpu");
+            return name.StartsWith("cpu", StringComparison.Ordinal) || name.StartsWith("processor", StringComparison.Ordinal) || record.IsCpu;
         }
 
-        private static string HardwareKey(SensorRecord record) { return record.HardwareIdentifier ?? record.Path ?? record.HardwareName ?? String.Empty; }
-        private static string SensorKey(SensorRecord record) { return record.Identifier ?? (HardwareKey(record) + "|" + record.SensorName); }
         private static bool Contains(string value, string token) { return (value ?? String.Empty).IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0; }
         private static bool Is(string left, string right) { return String.Equals(left, right, StringComparison.OrdinalIgnoreCase); }
         private static bool Valid(double? value, double min, double max) { return value.HasValue && value.Value >= min && value.Value <= max; }

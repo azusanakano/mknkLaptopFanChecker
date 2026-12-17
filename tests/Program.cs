@@ -13,6 +13,7 @@ internal static class EvaluatorTests
         try
         {
             DirectRpmNormal();
+            FanTestSessionTests.Run(Assert);
             ZeroRpmHotIsSuspect();
             IndirectCoolingIsNormalTrend();
             CoolingStartsAtLoadEnd();
@@ -28,6 +29,7 @@ internal static class EvaluatorTests
             SustainedHeatAlert();
             IdleHighAlert();
             RapidRiseAlert();
+            InvalidReadingsDoNotTriggerHeatAlerts();
             CpuBaseSpeedFormatting();
             CpuClockSelection();
             CpuTopologyCounts();
@@ -35,6 +37,8 @@ internal static class EvaluatorTests
             CoolingCompatibilityTests.Run(Assert);
             DesktopCoolingEvaluation();
             MetricOverlaySettingsRoundTrip();
+            InvalidAlertSettingsAreIsolated();
+            MissingFanBaselineIsNotZero();
             StartupRunCommandUsesNativeLauncher();
             StartupTaskUsesElevatedManagedMonitor();
             MissingTemperatureDriverDiagnostics();
@@ -318,25 +322,51 @@ internal static class EvaluatorTests
         SystemProfile profile = new SystemProfile { Manufacturer = "MKNK", Model = "Test Laptop", CpuName = "Test CPU", CpuBaseSpeedMHz = 2800.0,
             CpuSocketCount = 2, CpuCoreCount = 24, CpuLogicalProcessorCount = 48 };
         SavedReport saved = ReportWriter.Save(profile, samples, result, true, false, "CPU Package / CPU Fan");
-        bool valid = File.Exists(saved.HtmlPath) && File.Exists(saved.CsvPath) &&
-            File.ReadAllText(saved.HtmlPath).Contains("正常傾向") &&
-            File.ReadAllText(saved.HtmlPath).Contains("2.80 GHz") &&
-            File.ReadAllText(saved.CsvPath).Contains("cpu_temperature_c") &&
-            File.ReadAllText(saved.CsvPath).Contains("cpu_clock_ghz") &&
-            File.ReadAllText(saved.HtmlPath).Contains("CPU実働速度") &&
-            File.ReadAllText(saved.HtmlPath).Contains("0.80 GHz") &&
-            File.ReadAllText(saved.HtmlPath).Contains("3.46 GHz") &&
-            File.ReadAllText(saved.HtmlPath).Contains("取得不可") &&
-            File.ReadAllText(saved.HtmlPath).Contains("ソケット</b><span>2</span>") &&
-            File.ReadAllText(saved.HtmlPath).Contains("コア</b><span>24</span>") &&
-            File.ReadAllText(saved.HtmlPath).Contains("論理プロセッサ数</b><span>48</span>");
-        string[] csv = File.ReadAllLines(saved.CsvPath);
-        valid = valid && csv[1].Split(',')[11] == "\"0.80\"" && csv[2].Split(',')[11] == "\"3.46\"" && csv[3].Split(',')[11] == "\"\"";
-        try { File.Delete(saved.HtmlPath); File.Delete(saved.CsvPath); }
-        catch { }
-        Assert(valid, "report generation");
-        Assert(csv[0].EndsWith(",power_mode,dynamic_pl1_w,cpu_package_power_w") && csv[3].EndsWith(",\"\",\"\",\"\""),
-            "CSV preserves original columns and leaves unavailable power readings empty");
+        SavedReport second = null;
+        try
+        {
+            second = ReportWriter.Save(profile, samples, result, true, false, "<second>");
+            string html = File.ReadAllText(saved.HtmlPath);
+            string[] csv = File.ReadAllLines(saved.CsvPath);
+            Assert(html.Contains(AppInfo.ProductName + " " + AppInfo.Version + " / "), "report shows the application version");
+            Assert(saved.HtmlPath != second.HtmlPath && saved.CsvPath != second.CsvPath &&
+                html.Contains("CPU Package / CPU Fan") && File.ReadAllText(second.HtmlPath).Contains("&lt;second&gt;"),
+                "rapid saves preserve both reports and escape raw sensor names");
+            Assert(html.Contains("正常傾向") && html.Contains("2.80 GHz") && html.Contains("CPU実働速度") &&
+                html.Contains("0.80 GHz") && html.Contains("3.46 GHz") && html.Contains("取得不可"), "report values");
+            Assert(html.Contains("ソケット</b><span>2</span>") && html.Contains("コア</b><span>24</span>") &&
+                html.Contains("論理プロセッサ数</b><span>48</span>"), "report topology");
+            Assert(csv[0].Contains("cpu_temperature_c") && csv[0].Contains("cpu_clock_ghz") &&
+                csv[1].Split(',')[11] == "\"0.80\"" && csv[2].Split(',')[11] == "\"3.46\"" &&
+                csv[3].Split(',')[11] == "\"\"", "report clock column");
+            Assert(csv[0].EndsWith(",power_mode,dynamic_pl1_w,cpu_package_power_w") && csv[3].EndsWith(",\"\",\"\",\"\""),
+                "CSV preserves original columns and leaves unavailable power readings empty");
+        }
+        finally
+        {
+            File.Delete(saved.HtmlPath);
+            File.Delete(saved.CsvPath);
+            if (second != null) { File.Delete(second.HtmlPath); File.Delete(second.CsvPath); }
+        }
+    }
+
+    private static void InvalidReadingsDoNotTriggerHeatAlerts()
+    {
+        var detector = new HeatAnomalyDetector();
+        var settings = new AppSettings();
+        var history = new List<TelemetrySample>();
+        DateTime now = new DateTime(2026, 1, 1);
+        Assert(detector.Check(history, Snapshot(now, Double.PositiveInfinity, 1, 1000), settings) == null,
+            "invalid temperature cannot trigger or suppress a real alert");
+        HeatAlert real = detector.Check(history, Snapshot(now, 92, 8, 900), settings);
+        Assert(real != null && real.Critical && real.FanRpm == 900 && real.CpuLoadPercent == 8,
+            "valid limit sample still reports live readings");
+        for (int i = 0; i <= 60; i++)
+            history.Add(new TelemetrySample { Timestamp = now.AddSeconds(i) });
+        history[60].TemperatureC = 82;
+        history[60].CpuLoadPercent = 10;
+        Assert(detector.Check(history, Snapshot(now.AddSeconds(60), 82, 10, 1000), settings) == null,
+            "a single valid idle sample cannot establish a minute of sustained heat");
     }
 
     private static void CpuBaseSpeedFormatting()
@@ -419,6 +449,33 @@ internal static class EvaluatorTests
     private static SensorRecord Clock(string name, double? mhz)
     {
         return new SensorRecord { HardwareType = "Cpu", HardwareName = "Test CPU", Path = "Test CPU", SensorType = "Clock", SensorName = name, Value = mhz };
+    }
+
+    private static void InvalidAlertSettingsAreIsolated()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "fan-alerts-" + Guid.NewGuid().ToString("N") + ".ini");
+        try
+        {
+            File.WriteAllText(path, "AbsoluteAlertC=NaN\r\nSustainedAlertC=Infinity\r\nIdleHighAlertC=-Infinity\r\n" +
+                "RapidRiseDeltaC=1\r\nIdleLoadMaximumPercent=90\r\nSmartBoostEnabled=True\r\n");
+            AppSettings settings = AppSettings.Load(path);
+            Assert(settings.AbsoluteAlertC == 92 && settings.SustainedAlertC == 85 && settings.IdleHighAlertC == 80,
+                "non-finite settings cannot disable alerts or break the temperature input");
+            Assert(settings.RapidRiseDeltaC == 5 && settings.IdleLoadMaximumPercent == 60 && settings.SmartBoostEnabled,
+                "finite settings still clamp and unrelated entries survive");
+        }
+        finally { File.Delete(path); }
+    }
+
+    private static void MissingFanBaselineIsNotZero()
+    {
+        List<TelemetrySample> samples = BuildTest(true, 50, 51, 51, null, 1200);
+        EvaluationResult missing = Evaluate(samples);
+        Assert(missing.DirectRpmAssessment && !missing.FanIncreaseRpm.HasValue && missing.Level == VerdictLevel.Caution,
+            "a missing idle RPM cannot establish acceleration at constant temperature");
+        foreach (TelemetrySample sample in samples)
+            if (sample.Phase == TestPhase.Idle) sample.FanRpm = 0;
+        Assert(Evaluate(samples).Level == VerdictLevel.Normal, "measured zero RPM is a valid idle baseline");
     }
 
     private static void CpuTopologyCounts()

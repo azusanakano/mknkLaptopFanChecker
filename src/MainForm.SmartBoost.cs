@@ -17,7 +17,7 @@ namespace Mknk.LaptopFanChecker
         private Label _memoryPressureLabel;
         private Label _boostStatusLabel;
         private CheckBox _boostEnabledCheck;
-        private bool _closing;
+        private bool _waitingForTest;
 
         private Control BuildSmartBoostGroup()
         {
@@ -63,32 +63,61 @@ namespace Mknk.LaptopFanChecker
             return group;
         }
 
-        private bool BoostIsRunning { get { return _boostTask != null && !_boostTask.IsCompleted; } }
+        // Keep ownership until the UI thread consumes the result and disposes its token.
+        private bool BoostIsRunning { get { return _boostTask != null; } }
 
-        private void UpdateSmartBoost()
+        private void FinishCompletedBoost()
         {
-            if (_closing || _memoryLabel == null)
-                return;
-            if (_boostTask != null && _boostTask.IsCompleted)
+            if (_boostTask == null || !_boostTask.IsCompleted) return;
+            try
             {
-                try
-                {
-                    MemoryBoostResult result = _boostTask.GetAwaiter().GetResult();
-                    string usage = result.Before != null && result.After != null
-                        ? String.Format(" / 使用率 {0:0}% → {1:0}%", result.Before.UsedPercent, result.After.UsedPercent) : String.Empty;
-                    _boostStatusLabel.Text = DateTime.Now.ToString("HH:mm") +
-                        (result.Cancelled ? " 中止" : " 整理 " + result.TrimmedProcesses + "件") + usage;
-                }
-                catch (Exception ex) { _boostStatusLabel.Text = "メモリ整理を完了できません: " + ex.Message; }
+                MemoryBoostResult result = _boostTask.GetAwaiter().GetResult();
+                string usage = result.Before != null && result.After != null
+                    ? String.Format(" / 使用率 {0:0}% → {1:0}%", result.Before.UsedPercent, result.After.UsedPercent) : String.Empty;
+                _boostStatusLabel.Text = DateTime.Now.ToString("HH:mm") +
+                    (result.Cancelled ? " 中止" : " 整理 " + result.TrimmedProcesses + "件") + usage;
+            }
+            catch (OperationCanceledException) { _boostStatusLabel.Text = "メモリ整理を中止しました。"; }
+            catch (Exception ex) { _boostStatusLabel.Text = "メモリ整理を完了できません: " + ex.Message; }
+            finally
+            {
                 _boostTask = null;
                 _boostCancellation.Dispose();
                 _boostCancellation = null;
                 _startButton.Enabled = !IsTestActive();
             }
+        }
+
+        private void UpdateSmartBoost()
+        {
+            if (_closing || _memoryLabel == null) return;
+            FinishCompletedBoost();
             DateTime nowUtc = DateTime.UtcNow;
             if (nowUtc < _nextMemoryCheckUtc && !_boostPolicy.HasPendingImmediateRun)
                 return;
             _nextMemoryCheckUtc = nowUtc.AddSeconds(5);
+            bool? lowMemory = RefreshMemoryReadings();
+            bool testing = _startingTest || IsTestActive();
+            if (_settings.SmartBoostEnabled && testing && !_demoMode)
+            {
+                _waitingForTest = true;
+                _boostStatusLabel.Text = "ファンテスト中のため待機";
+            }
+            else if (_settings.SmartBoostEnabled && BoostIsRunning && _boostPolicy.HasPendingImmediateRun)
+                _boostStatusLabel.Text = "実行中の整理が完了したら実行します。";
+            else if (_waitingForTest)
+            {
+                _waitingForTest = false;
+                _boostStatusLabel.Text = _settings.SmartBoostEnabled ? "Windowsのメモリ不足を監視中" : "自動実行OFF";
+            }
+
+            bool blocked = _demoMode || testing || BoostIsRunning;
+            if (_boostPolicy.ShouldRun(nowUtc, lowMemory, _settings.SmartBoostEnabled, blocked))
+                StartSmartBoost();
+        }
+
+        private bool? RefreshMemoryReadings()
+        {
             MemoryReading memory = _demoMode
                 ? new MemoryReading { TotalBytes = 16UL * 1024 * 1024 * 1024, AvailableBytes = 9UL * 1024 * 1024 * 1024 }
                 : MemoryBoost.ReadMemory();
@@ -98,15 +127,11 @@ namespace Mknk.LaptopFanChecker
             _memoryPressureLabel.Text = _demoMode ? "メモリ状態: デモ表示" : !_settings.SmartBoostEnabled ? "メモリ状態: 自動監視OFF" :
                 !lowMemory.HasValue ? "メモリ状態: 取得不可（自動整理は待機）" :
                 lowMemory.Value ? "メモリ状態: Windowsが不足を検知" : "メモリ状態: 不足通知なし";
-            if (_settings.SmartBoostEnabled && (_startingTest || IsTestActive()))
-                _boostStatusLabel.Text = "ファンテスト中のため待機";
-            else if (_settings.SmartBoostEnabled && BoostIsRunning && _boostPolicy.HasPendingImmediateRun)
-                _boostStatusLabel.Text = "実行中の整理が完了したら実行します。";
-            else if (_boostStatusLabel.Text == "ファンテスト中のため待機")
-                _boostStatusLabel.Text = _settings.SmartBoostEnabled ? "Windowsのメモリ不足を監視中" : "自動実行OFF";
-            bool blocked = _demoMode || _startingTest || IsTestActive() || BoostIsRunning;
-            if (!_boostPolicy.ShouldRun(nowUtc, lowMemory, _settings.SmartBoostEnabled, blocked))
-                return;
+            return lowMemory;
+        }
+
+        private void StartSmartBoost()
+        {
             _settings.LastSmartBoostAttemptUtc = _boostPolicy.LastAttemptUtc;
             if (!SaveSettingsSafely())
             {

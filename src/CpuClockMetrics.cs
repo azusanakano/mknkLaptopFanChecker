@@ -6,18 +6,6 @@ using System.Text.RegularExpressions;
 
 namespace Mknk.LaptopFanChecker
 {
-    internal sealed class SensorRecord
-    {
-        public string HardwareIdentifier { get; set; }
-        public string Identifier { get; set; }
-        public string HardwareType;
-        public string HardwareName;
-        public string Path;
-        public string SensorName;
-        public string SensorType;
-        public double? Value;
-    }
-
     internal static class CpuClockMetrics
     {
         // Only individual core clocks: exclude bus, uncore, GPU, and effective clocks.
@@ -28,7 +16,7 @@ namespace Mknk.LaptopFanChecker
         public static double? SelectGHz(IEnumerable<SensorRecord> records)
         {
             List<SensorRecord> clocks = records.Where(r =>
-                String.Equals(r.HardwareType, "Cpu", StringComparison.OrdinalIgnoreCase) &&
+                r.IsCpu &&
                 String.Equals(r.SensorType, "Clock", StringComparison.OrdinalIgnoreCase) &&
                 r.Value.HasValue && r.Value.Value > 0.0 && r.Value.Value <= 10000.0).ToList();
             List<double> values = clocks.Where(r => CoreName.IsMatch(r.SensorName ?? String.Empty))

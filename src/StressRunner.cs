@@ -85,9 +85,10 @@ namespace Mknk.LaptopFanChecker
             double value = 0.731;
 
             Stopwatch lifetime = Stopwatch.StartNew();
+            Stopwatch watch = new Stopwatch();
             while (!token.IsCancellationRequested && lifetime.Elapsed.TotalSeconds < maximumSeconds)
             {
-                Stopwatch watch = Stopwatch.StartNew();
+                watch.Restart();
                 while (watch.ElapsedMilliseconds < busyMilliseconds && !token.IsCancellationRequested)
                 {
                     for (int i = 1; i < 3500; i++)

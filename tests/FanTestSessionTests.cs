@@ -1,0 +1,67 @@
+using System;
+using Mknk.LaptopFanChecker;
+
+internal static class FanTestSessionTests
+{
+    private static SensorSnapshot Reading(double? temperature, bool direct = true)
+    {
+        return new SensorSnapshot {
+            Timestamp = new DateTime(2026, 1, 1), TemperatureC = temperature,
+            TemperatureIsCpuDirect = direct, CpuLoadPercent = 80, CpuClockGHz = 2.6,
+            PowerMode = WindowsPowerMode.Balanced, DynamicPl1W = 25, CpuPackagePowerW = 21
+        };
+    }
+
+    public static void Run(Action<bool, string> assert)
+    {
+        var durations = TestDurations.Quick();
+        var run = new FanTestSession(Reading(48), durations, 80, 92);
+        durations.IdleSeconds = 100;
+        run.Record(Reading(50), 9.9);
+        assert(run.Phase == TestPhase.Idle && run.TotalSeconds == 70, "the current run owns its preset");
+        run.Record(Reading(50), 10);
+        assert(run.Phase == TestPhase.Load && run.Samples[2].Phase == TestPhase.Idle,
+            "transition samples belong to the phase that produced them");
+        run.RecordWorkerCount(4);
+        for (int i = 11; i <= 40; i++) run.Record(Reading(84), i);
+        assert(run.Phase == TestPhase.Cooldown && run.Samples[3].ElapsedSeconds == 11,
+            "elapsed time controls the load interval independently of wall-clock changes");
+        var sample = run.Samples[3];
+        assert(sample.CpuClockGHz == 2.6 && sample.PowerMode == WindowsPowerMode.Balanced &&
+            sample.DynamicPl1W == 25 && sample.CpuPackagePowerW == 21, "session retains power and clock readings");
+        for (int i = 41; i <= 70; i++) run.Record(Reading(55), i);
+        assert(!run.IsActive && run.Phase == TestPhase.Complete, "cooldown completes the test");
+        int count = run.Samples.Count;
+        run.Record(Reading(100), 71);
+        run.Abort();
+        assert(run.Phase == TestPhase.Complete && run.Samples.Count == count, "a finished test cannot be overwritten by a late reading");
+        var result = run.Evaluate(true, false, 4);
+        assert(result.Level == VerdictLevel.Normal && result.SafetyCutoffC == 92, "original cutoff governs the result");
+        assert(run.Evaluate(false, true, 4).Level == VerdictLevel.Suspect, "observations still update the verdict");
+        assert(run.Evaluate(true, false, 8).Level == VerdictLevel.Caution &&
+            run.Evaluate(false, true, 8).Level == VerdictLevel.Suspect, "partial CPU coverage cannot pass or hide an abnormality");
+
+        foreach (SensorSnapshot invalid in new[] { null, Reading(null), Reading(Double.NaN), Reading(Double.PositiveInfinity),
+            Reading(0), Reading(-1), Reading(60, false) })
+        {
+            var lost = new FanTestSession(Reading(50), TestDurations.Quick(), 80, 92);
+            lost.Record(invalid, 10);
+            assert(lost.Phase == TestPhase.SensorLost && lost.Samples.Count == 1 &&
+                lost.Evaluate(false, false, 8).Level == VerdictLevel.Unknown, "invalid or downgraded temperature stops before load");
+        }
+        foreach (int at in new[] { 0, 10, 40, 70 })
+        {
+            var hot = new FanTestSession(Reading(at == 0 ? 92 : 50), TestDurations.Quick(), 80, 92);
+            for (int i = 1; i <= at; i++) hot.Record(Reading(i == at ? 92 : 55), i);
+            assert(hot.Phase == TestPhase.SafetyStop && hot.Samples[at].TemperatureC == 92 &&
+                hot.Evaluate(false, false, 8).Level == VerdictLevel.Suspect, "cutoff wins at second " + at);
+        }
+        var stopped = new FanTestSession(Reading(50, false), TestDurations.Standard(), 70, 85);
+        stopped.Record(Reading(51, false), 20);
+        assert(stopped.Phase == TestPhase.Load && stopped.LoadSeconds == 60, "confirmed indirect sensor can start load");
+        stopped.Abort();
+        var aborted = stopped.Evaluate(false, false, 8);
+        assert(stopped.Phase == TestPhase.Aborted && !aborted.CompletedAllPhases && aborted.SafetyCutoffC == 85 &&
+            !aborted.Limitation.Contains("負荷対象"), "new run cannot inherit parameters or worker counts");
+    }
+}

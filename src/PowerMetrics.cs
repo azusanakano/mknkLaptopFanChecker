@@ -13,8 +13,7 @@ namespace Mknk.LaptopFanChecker
 
         public static double? PackageWatts(IEnumerable<SensorRecord> records, int? sockets)
         {
-            var cpus = records.Where(r => String.Equals(r.HardwareType, "Cpu", StringComparison.OrdinalIgnoreCase))
-                .GroupBy(r => r.HardwareIdentifier ?? r.Path ?? r.HardwareName).ToList();
+            var cpus = records.Where(r => r.IsCpu).GroupBy(r => r.HardwareKey).ToList();
             if (cpus.Count == 0 || (sockets.HasValue && cpus.Count != sockets.Value)) return null;
             double total = 0;
             foreach (var cpu in cpus)

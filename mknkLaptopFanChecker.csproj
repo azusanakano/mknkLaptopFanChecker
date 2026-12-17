@@ -5,6 +5,7 @@
     <RootNamespace>Mknk.LaptopFanChecker</RootNamespace>
     <AssemblyName>mknkLaptopFanChecker</AssemblyName>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <LangVersion>7.3</LangVersion>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
@@ -20,7 +21,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Remove="tests\**\*.cs;artifacts\**\*.cs" />
+    <Compile Include="src\*.cs" />
     <None Update="runtime\IntelMCHBAR.bin" CopyToOutputDirectory="PreserveNewest" TargetPath="IntelMCHBAR.bin" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />

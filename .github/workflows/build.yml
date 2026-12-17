@@ -19,6 +19,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
@@ -46,6 +48,10 @@ jobs:
         shell: pwsh
         run: ./tests/Run-MemoryPressureWindowsTests.ps1
 
+      - name: Check single right-click on the metric overlay
+        shell: pwsh
+        run: ./tests/Run-MetricOverlayWindowsTests.ps1
+
       - name: Reject dynamic libc++ and libunwind dependencies
         shell: pwsh
         run: |
@@ -58,6 +64,16 @@ jobs:
       - name: Create release package
         shell: pwsh
         run: ./Package-Release.ps1 -OutputDirectory artifacts
+
+      - name: Check version increase and release files
+        shell: pwsh
+        env:
+          BASE_COMMIT: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          $options = @{}
+          if ($env:BASE_COMMIT) { $options.BaseCommit = $env:BASE_COMMIT }
+          $package = Get-ChildItem -LiteralPath ./artifacts -Filter '*.zip' -File
+          ./tests/Run-VersionTests.ps1 @options -PackagePath $package.FullName
 
       - name: Upload release package
         uses: actions/upload-artifact@v4

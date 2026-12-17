@@ -24,8 +24,9 @@ namespace Mknk.LaptopFanChecker
 
         public void SetSamples(IEnumerable<TelemetrySample> samples)
         {
+            List<TelemetrySample> snapshot = samples.ToList();
             lock (_sync)
-                _samples = samples.ToList();
+                _samples = snapshot;
             Invalidate();
         }
 
@@ -35,9 +36,10 @@ namespace Mknk.LaptopFanChecker
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             e.Graphics.Clear(BackColor);
 
+            // SetSamples replaces the list and never mutates a published snapshot.
             List<TelemetrySample> samples;
             lock (_sync)
-                samples = _samples.ToList();
+                samples = _samples;
 
             double peakWatts = samples.Select(s => Math.Max(s.DynamicPl1W ?? 0, s.CpuPackagePowerW ?? 0)).DefaultIfEmpty().Max();
             Rectangle plot = new Rectangle(54, 28, Math.Max(10, Width - 76), Math.Max(10, Height - 66));

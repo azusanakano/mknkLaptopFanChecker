@@ -13,30 +13,11 @@ namespace Mknk.LaptopFanChecker
             bool abnormalNoise,
             TestPhase finalPhase)
         {
-            EvaluationResult result = new EvaluationResult();
+            List<TelemetrySample> load = samples.Where(s => s.Phase == TestPhase.Load).ToList();
+            double? loadEnd = Median(LastValues(load, s => s.TemperatureC, 5));
+            EvaluationResult result = Measure(samples, load, loadEnd);
             result.SafetyCutoffC = safetyCutoffC;
             result.CompletedAllPhases = finalPhase == TestPhase.Complete;
-
-            List<TelemetrySample> idle = samples.Where(s => s.Phase == TestPhase.Idle).ToList();
-            List<TelemetrySample> load = samples.Where(s => s.Phase == TestPhase.Load).ToList();
-            List<TelemetrySample> cool = samples.Where(s => s.Phase == TestPhase.Cooldown).ToList();
-
-            result.BaselineTemperatureC = Median(LastValues(idle, s => s.TemperatureC, 10));
-            result.MaximumTemperatureC = Maximum(samples, s => s.TemperatureC);
-            // A boost peak can subside well before stress stops. Count only the subsequent cooling.
-            double? loadEnd = Median(LastValues(load, s => s.TemperatureC, 5));
-            result.CooldownEndTemperatureC = Median(LastValues(cool, s => s.TemperatureC, 10));
-            result.CooldownDropC = loadEnd - result.CooldownEndTemperatureC;
-
-            bool fanSensorAvailable = load.Count >= 5 && load.All(s => s.FanSensorAvailable && s.FanRpm.HasValue && s.FanRpm.Value >= 0.0) &&
-                samples.Where(s => s.FanSensorAvailable).Select(s => s.FanSensorName).Distinct().Count() <= 1;
-            result.DirectRpmAssessment = fanSensorAvailable;
-            result.BaselineFanRpm = Median(LastValues(idle, s => s.FanRpm, 10));
-            result.MaximumFanRpm = Maximum(load, s => s.FanRpm);
-            if (result.BaselineFanRpm.HasValue && result.MaximumFanRpm.HasValue)
-                result.FanIncreaseRpm = result.MaximumFanRpm.Value - result.BaselineFanRpm.Value;
-
-            result.LoadEndTemperatureSlopePerSecond = EndSlope(load, 20);
 
             if (finalPhase == TestPhase.SensorLost)
             {
@@ -69,14 +50,6 @@ namespace Mknk.LaptopFanChecker
                 return result;
             }
 
-            double maxTemp = result.MaximumTemperatureC.Value;
-            double baselineTemp = result.BaselineTemperatureC.HasValue ? result.BaselineTemperatureC.Value : load.Where(s => s.TemperatureC.HasValue).Select(s => s.TemperatureC.Value).First();
-            double tempRise = maxTemp - baselineTemp;
-            bool sustainedHeat = loadEnd.Value >= baselineTemp + 4.0 &&
-                Maximum(load, s => s.TemperatureC) - loadEnd.Value < 4.0;
-            double coolDrop = result.CooldownDropC.HasValue ? result.CooldownDropC.Value : 0.0;
-            double slope = result.LoadEndTemperatureSlopePerSecond.HasValue ? result.LoadEndTemperatureSlopePerSecond.Value : 0.0;
-
             if (abnormalNoise)
             {
                 result.Level = VerdictLevel.Suspect;
@@ -87,61 +60,101 @@ namespace Mknk.LaptopFanChecker
                 return result;
             }
 
-            if (fanSensorAvailable)
+            double baseline = result.BaselineTemperatureC ?? load.First(s => s.TemperatureC.HasValue).TemperatureC.Value;
+            bool sustainedHeat = loadEnd.Value >= baseline + 4.0 &&
+                load.Max(s => s.TemperatureC) - loadEnd.Value < 4.0;
+
+            return result.DirectRpmAssessment
+                ? AssessFan(result, load, baseline, sustainedHeat)
+                : AssessCooling(result, load, loadEnd.Value, sustainedHeat, airflowIncreaseConfirmed);
+        }
+
+        private static EvaluationResult Measure(IList<TelemetrySample> samples, List<TelemetrySample> load, double? loadEnd)
+        {
+            EvaluationResult result = new EvaluationResult();
+            List<TelemetrySample> idle = samples.Where(s => s.Phase == TestPhase.Idle).ToList();
+            List<TelemetrySample> cool = samples.Where(s => s.Phase == TestPhase.Cooldown).ToList();
+
+            result.BaselineTemperatureC = Median(LastValues(idle, s => s.TemperatureC, 10));
+            result.MaximumTemperatureC = samples.Max(s => s.TemperatureC);
+            // A boost peak can subside well before stress stops. Count only the subsequent cooling.
+            result.CooldownEndTemperatureC = Median(LastValues(cool, s => s.TemperatureC, 10));
+            result.CooldownDropC = loadEnd - result.CooldownEndTemperatureC;
+
+            result.DirectRpmAssessment = load.Count >= 5 && load.All(s => s.FanSensorAvailable && s.FanRpm >= 0) &&
+                samples.Where(s => s.FanSensorAvailable).Select(s => s.FanSensorName).Distinct().Count() <= 1;
+            result.BaselineFanRpm = Median(LastValues(idle, s => s.FanRpm, 10));
+            result.MaximumFanRpm = load.Max(s => s.FanRpm);
+            result.FanIncreaseRpm = result.MaximumFanRpm - result.BaselineFanRpm;
+            result.LoadEndTemperatureSlopePerSecond = EndSlope(load, 20);
+            return result;
+        }
+
+        private static EvaluationResult AssessFan(EvaluationResult result, List<TelemetrySample> load, double baseline, bool sustainedHeat)
+        {
+            double maxTemp = result.MaximumTemperatureC.Value;
+            double maxFan = result.MaximumFanRpm.Value;
+            double coolDrop = result.CooldownDropC ?? 0.0;
+            bool rotating = maxFan > 0.0;
+            // Only a measured baseline (including 0 RPM) establishes acceleration.
+            bool responded = maxFan >= 500.0 && result.FanIncreaseRpm >= 200.0;
+            bool stabilized = sustainedHeat && result.LoadEndTemperatureSlopePerSecond <= 0.12 &&
+                maxTemp <= result.SafetyCutoffC - 3.0;
+
+            if (!rotating && maxTemp >= 80.0)
             {
-                double baselineFan = result.BaselineFanRpm.HasValue ? result.BaselineFanRpm.Value : 0.0;
-                double maxFan = result.MaximumFanRpm.HasValue ? result.MaximumFanRpm.Value : 0.0;
-                double fanIncrease = maxFan - baselineFan;
-                bool rotating = maxFan > 0.0;
-                bool responded = (maxFan >= 500.0 && fanIncrease >= 200.0) || (baselineFan < 100.0 && maxFan >= 600.0);
-                bool coolingResponse = coolDrop >= 3.0;
-                bool stabilized = sustainedHeat && slope <= 0.12 && maxTemp <= safetyCutoffC - 3.0;
-
-                if (!rotating && maxTemp >= 80.0)
-                {
-                    result.Level = VerdictLevel.Suspect;
-                    result.Verdict = "異常疑い：負荷中の回転を確認できず";
-                    result.Basis = String.Format(
-                        "CPU温度が最高 {0:0.0}℃（待機時比 +{1:0.0}℃）まで上昇しましたが、有効なファン回転を検出できませんでした。",
-                        maxTemp, tempRise);
-                    result.Limitation = "ECやBIOSがRPMを正しく公開しない機種では、実際に回転していても0 RPMと表示されることがあります。";
-                    result.RecommendedAction = "排気の風と作動音を確認し、BIOS診断またはメーカー診断も併用してください。";
-                    return result;
-                }
-
-                if (HoldForPowerConditions(load, result)) return result;
-
-                if (rotating && (responded || coolingResponse || stabilized))
-                {
-                    result.Level = VerdictLevel.Normal;
-                    result.Verdict = "正常傾向：回転数を直接確認";
-                    result.Basis = String.Format(
-                        "負荷中に最大 {0:0} RPM を検出。待機時から {1:+0;-0;0} RPM、冷却工程で {2:0.0}℃低下しました。",
-                        maxFan, fanIncrease, coolDrop);
-                    result.Limitation = "単回テストです。断続故障、異音、長時間負荷時の性能までは保証しません。";
-                    result.RecommendedAction = "検査記録を保存し、異音がなければ通常のPC再生工程へ進めます。";
-                    return result;
-                }
-
-                result.Level = VerdictLevel.Caution;
-                result.Verdict = "再確認推奨：回転応答が小さい";
+                result.Level = VerdictLevel.Suspect;
+                result.Verdict = "異常疑い：負荷中の回転を確認できず";
                 result.Basis = String.Format(
-                    "回転数センサーはありますが、明確な増速または冷却低下を確認できませんでした（最大 {0:0} RPM、温度低下 {1:0.0}℃）。",
-                    maxFan, coolDrop);
-                result.Limitation = "静音停止、ファンレス、水冷、低負荷、すでに高回転だった場合にも同じ結果になります。冷却構成を確認してください。";
-                result.RecommendedAction = "精密テストを実行し、排気の変化とメーカー診断を照合してください。";
+                    "CPU温度が最高 {0:0.0}℃（待機時比 +{1:0.0}℃）まで上昇しましたが、有効なファン回転を検出できませんでした。",
+                    maxTemp, maxTemp - baseline);
+                result.Limitation = "ECやBIOSがRPMを正しく公開しない機種では、実際に回転していても0 RPMと表示されることがあります。";
+                result.RecommendedAction = "排気の風と作動音を確認し、BIOS診断またはメーカー診断も併用してください。";
                 return result;
             }
 
+            if (HoldForPowerConditions(load, result)) return result;
+
+            if (rotating && (responded || coolDrop >= 3.0 || stabilized))
+            {
+                result.Level = VerdictLevel.Normal;
+                result.Verdict = "正常傾向：回転数を直接確認";
+                string change = result.FanIncreaseRpm.HasValue
+                    ? String.Format("待機時から {0:+0;-0;0} RPM", result.FanIncreaseRpm)
+                    : "待機時の回転数は未取得";
+                result.Basis = String.Format(
+                    "負荷中に最大 {0:0} RPM を検出。{1}、冷却工程で {2:0.0}℃低下しました。",
+                    maxFan, change, coolDrop);
+                result.Limitation = "単回テストです。断続故障、異音、長時間負荷時の性能までは保証しません。";
+                result.RecommendedAction = "検査記録を保存し、異音がなければ通常のPC再生工程へ進めます。";
+                return result;
+            }
+
+            result.Level = VerdictLevel.Caution;
+            result.Verdict = "再確認推奨：回転応答が小さい";
+            result.Basis = String.Format(
+                "回転数センサーはありますが、明確な増速または冷却低下を確認できませんでした（最大 {0:0} RPM、温度低下 {1:0.0}℃）。",
+                maxFan, coolDrop);
+            result.Limitation = "静音停止、ファンレス、水冷、低負荷、すでに高回転だった場合にも同じ結果になります。冷却構成を確認してください。";
+            result.RecommendedAction = "精密テストを実行し、排気の変化とメーカー診断を照合してください。";
+            return result;
+        }
+
+        private static EvaluationResult AssessCooling(EvaluationResult result, List<TelemetrySample> load, double loadEnd,
+            bool sustainedHeat, bool airflowIncreaseConfirmed)
+        {
+            double maxTemp = result.MaximumTemperatureC.Value;
+            double coolDrop = result.CooldownDropC ?? 0.0;
+            double slope = result.LoadEndTemperatureSlopePerSecond ?? 0.0;
             bool indirectCooling = coolDrop >= 4.0;
-            bool indirectStable = sustainedHeat && slope <= 0.08 && maxTemp < 88.0;
+            bool indirectStable = sustainedHeat && result.LoadEndTemperatureSlopePerSecond <= 0.08 && maxTemp < 88.0;
             bool manualSupport = airflowIncreaseConfirmed && coolDrop >= 2.0;
 
             // An early peak can resolve during load. Persistent heat (including a late
             // peak during cooldown) still takes precedence over power warnings.
-            bool stayedHot = maxTemp >= safetyCutoffC - 3.0 &&
+            bool stayedHot = maxTemp >= result.SafetyCutoffC - 3.0 &&
                 maxTemp - (result.CooldownEndTemperatureC ?? maxTemp) < 2.0;
-            if (stayedHot || (loadEnd.Value >= safetyCutoffC - 3.0 && coolDrop < 2.0) || (maxTemp > 88.0 && slope > 0.18))
+            if (stayedHot || (loadEnd >= result.SafetyCutoffC - 3.0 && coolDrop < 2.0) || (maxTemp > 88.0 && slope > 0.18))
             {
                 result.Level = VerdictLevel.Suspect;
                 result.Verdict = "要点検：冷却不足の疑い（間接判定）";
@@ -221,16 +234,6 @@ namespace Mknk.LaptopFanChecker
             if ((values.Count % 2) == 1)
                 return values[middle];
             return (values[middle - 1] + values[middle]) / 2.0;
-        }
-
-        private static double? Maximum(
-            IEnumerable<TelemetrySample> source,
-            Func<TelemetrySample, double?> selector)
-        {
-            List<double> values = source.Where(s => selector(s).HasValue).Select(s => selector(s).Value).ToList();
-            if (values.Count == 0)
-                return null;
-            return values.Max();
         }
 
         private static double? EndSlope(IList<TelemetrySample> source, int maxPoints)

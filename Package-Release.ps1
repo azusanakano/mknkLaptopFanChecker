@@ -1,14 +1,12 @@
 param(
-    [string]$Version = '1.3.2',
+    [ValidatePattern('^\d+\.\d+\.\d+$')]
+    [string]$Version,
     [string]$OutputDirectory = 'artifacts'
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $outputRoot = [System.IO.Path]::GetFullPath((Join-Path $projectRoot $OutputDirectory))
-$packageName = "NekoSystem-PCFanChecker-$Version-win64"
-$stage = Join-Path $outputRoot $packageName
-$archive = Join-Path $outputRoot ($packageName + '.zip')
 
 if (-not (Test-Path (Join-Path $projectRoot 'mknkLaptopFanChecker.exe'))) {
     throw 'Native launcher is missing. Build it before packaging.'
@@ -17,8 +15,25 @@ if (-not (Test-Path (Join-Path $projectRoot 'runtime\mknkLaptopFanChecker.exe'))
     throw 'Managed application is missing. Run Build-Windows.ps1 before packaging.'
 }
 
-if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-if (Test-Path $archive) { Remove-Item $archive -Force }
+$launcherVersion = (Get-Item -LiteralPath (Join-Path $projectRoot 'mknkLaptopFanChecker.exe')).VersionInfo.ProductVersion
+$guiVersion = (Get-Item -LiteralPath (Join-Path $projectRoot 'runtime\mknkLaptopFanChecker.exe')).VersionInfo.ProductVersion
+if (-not $Version) { $Version = $guiVersion }
+if ($Version -notmatch '^\d+\.\d+\.\d+$' -or $Version -ne $guiVersion -or $Version -ne $launcherVersion) {
+    throw 'The package, launcher and GUI must have the same product version. Rebuild both executables.'
+}
+$packageName = "NekoSystem-PCFanChecker-$Version-win64"
+$stage = Join-Path $outputRoot $packageName
+$archive = Join-Path $outputRoot ($packageName + '.zip')
+
+if (Test-Path -LiteralPath $stage) {
+    $existing = Get-Item -LiteralPath $stage -Force
+    if (-not $existing.PSIsContainer -or $existing.Parent.FullName -ne (Get-Item -LiteralPath $outputRoot).FullName -or
+        $existing.Name -ne $packageName -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unexpected release staging directory.'
+    }
+    Remove-Item -LiteralPath $existing.FullName -Recurse -Force
+}
+if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
 $files = @(
@@ -28,7 +43,13 @@ $files = @(
 foreach ($file in $files) {
     Copy-Item (Join-Path $projectRoot $file) (Join-Path $stage $file) -Force
 }
-Copy-Item (Join-Path $projectRoot 'runtime') (Join-Path $stage 'runtime') -Recurse -Force
+# Reports may contain device details. Only ship the application and its runtime dependencies.
+$runtimeStage = New-Item -ItemType Directory -Path (Join-Path $stage 'runtime')
+$runtimeFiles = @('mknkLaptopFanChecker.exe', 'mknkLaptopFanChecker.exe.config', 'PawnIO_setup.exe',
+    'IntelMCHBAR.bin', 'LibreHardwareMonitorLib.xml')
+Get-ChildItem -LiteralPath (Join-Path $projectRoot 'runtime') -File |
+    Where-Object { $_.Extension -eq '.dll' -or $_.Name -in $runtimeFiles } |
+    Copy-Item -Destination $runtimeStage.FullName
 Copy-Item (Join-Path $projectRoot 'licenses') (Join-Path $stage 'licenses') -Recurse -Force
 Copy-Item (Join-Path $projectRoot 'resources') (Join-Path $stage 'resources') -Recurse -Force
 

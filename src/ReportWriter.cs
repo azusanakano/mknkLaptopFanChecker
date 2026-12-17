@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -9,6 +8,19 @@ using System.Text;
 
 namespace Mknk.LaptopFanChecker
 {
+    internal static class Csv
+    {
+        public static string Row(params string[] fields)
+        {
+            return String.Join(",", fields.Select(Quote));
+        }
+
+        private static string Quote(string value)
+        {
+            return "\"" + (value ?? String.Empty).Replace("\"", "\"\"") + "\"";
+        }
+    }
+
     public static class ReportWriter
     {
         public static SavedReport Save(
@@ -20,11 +32,13 @@ namespace Mknk.LaptopFanChecker
             string rawSensorReport)
         {
             string directory = ResolveReportDirectory();
-            Directory.CreateDirectory(directory);
             string model = SafeFileName(profile.Model);
-            string stem = "FanCheck_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + model;
-            string htmlPath = Path.Combine(directory, stem + ".html");
-            string csvPath = Path.Combine(directory, stem + ".csv");
+            string stem = Path.Combine(directory, "FanCheck_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + model);
+            string path = stem;
+            for (int suffix = 2; File.Exists(path + ".html") || File.Exists(path + ".csv"); suffix++)
+                path = stem + "_" + suffix;
+            string htmlPath = path + ".html";
+            string csvPath = path + ".csv";
 
             WriteCsv(csvPath, samples);
             WriteHtml(htmlPath, profile, samples, evaluation, airflowConfirmed, abnormalNoise, rawSensorReport, csvPath);
@@ -37,42 +51,46 @@ namespace Mknk.LaptopFanChecker
             try
             {
                 Directory.CreateDirectory(portable);
-                string probe = Path.Combine(portable, ".write-test");
-                File.WriteAllText(probe, "ok");
-                File.Delete(probe);
-                return portable;
+                string probe = Path.Combine(portable, Path.GetRandomFileName());
+                using (new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose))
+                    return portable;
             }
             catch
             {
-                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "mknkLaptopFanChecker", "Reports");
+                string fallback = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "mknkLaptopFanChecker", "Reports");
+                Directory.CreateDirectory(fallback);
+                return fallback;
             }
+        }
+
+        private static StreamWriter CreateReportFile(string path)
+        {
+            return new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write), new UTF8Encoding(true));
         }
 
         private static void WriteCsv(string path, IList<TelemetrySample> samples)
         {
-            using (StreamWriter writer = new StreamWriter(path, false, new UTF8Encoding(true)))
+            using (StreamWriter writer = CreateReportFile(path))
             {
                 writer.WriteLine("timestamp,elapsed_seconds,phase,cpu_temperature_c,cpu_load_percent,fan_rpm,fan_control_percent,fan_sensor_available,temperature_sensor,fan_sensor,sensor_source,cpu_clock_ghz,power_mode,dynamic_pl1_w,cpu_package_power_w");
                 foreach (TelemetrySample sample in samples)
                 {
-                    writer.WriteLine(String.Join(",", new[]
-                    {
-                        Csv(sample.Timestamp.ToString("yyyy-MM-dd HH:mm:ss")),
-                        Csv(sample.ElapsedSeconds.ToString("0.0", CultureInfo.InvariantCulture)),
-                        Csv(PhaseName(sample.Phase)),
-                        Csv(Number(sample.TemperatureC, "0.0")),
-                        Csv(Number(sample.CpuLoadPercent, "0.0")),
-                        Csv(Number(sample.FanRpm, "0")),
-                        Csv(Number(sample.FanControlPercent, "0.0")),
-                        Csv(sample.FanSensorAvailable ? "true" : "false"),
-                        Csv(sample.TemperatureSensorName),
-                        Csv(sample.FanSensorName),
-                        Csv(sample.SensorSource),
-                        Csv(sample.CpuClockGHz.HasValue ? Number(sample.CpuClockGHz, "0.00") : String.Empty),
-                        Csv(sample.PowerMode.ToString()),
-                        Csv(PowerMetrics.Valid(sample.DynamicPl1W) ? Number(sample.DynamicPl1W, "0.00") : String.Empty),
-                        Csv(PowerMetrics.Valid(sample.CpuPackagePowerW) ? Number(sample.CpuPackagePowerW, "0.00") : String.Empty)
-                    }));
+                    writer.WriteLine(Csv.Row(
+                        sample.Timestamp.ToString("yyyy-MM-dd HH:mm:ss"),
+                        sample.ElapsedSeconds.ToString("0.0", CultureInfo.InvariantCulture),
+                        PhaseName(sample.Phase),
+                        Number(sample.TemperatureC, "0.0"),
+                        Number(sample.CpuLoadPercent, "0.0"),
+                        Number(sample.FanRpm, "0"),
+                        Number(sample.FanControlPercent, "0.0"),
+                        sample.FanSensorAvailable ? "true" : "false",
+                        sample.TemperatureSensorName,
+                        sample.FanSensorName,
+                        sample.SensorSource,
+                        sample.CpuClockGHz.HasValue ? Number(sample.CpuClockGHz, "0.00") : String.Empty,
+                        sample.PowerMode.ToString(),
+                        PowerMetrics.Valid(sample.DynamicPl1W) ? Number(sample.DynamicPl1W, "0.00") : String.Empty,
+                        PowerMetrics.Valid(sample.CpuPackagePowerW) ? Number(sample.CpuPackagePowerW, "0.00") : String.Empty));
                 }
             }
         }
@@ -95,7 +113,7 @@ namespace Mknk.LaptopFanChecker
             html.Append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
             html.Append("<title>CPUファン検査レポート</title><style>");
             html.Append("body{font-family:'Yu Gothic UI','Meiryo',sans-serif;background:#f3f6fa;color:#1d2939;margin:0;padding:28px}main{max-width:1080px;margin:auto;background:#fff;border-radius:18px;padding:30px;box-shadow:0 10px 35px #172b4d18}h1{margin:0 0 6px;color:#12304a}.sub{color:#667085}.verdict{margin:24px 0;padding:20px;border-left:8px solid ").Append(color).Append(";background:").Append(color).Append("12;border-radius:10px}.verdict h2{margin:0 0 8px;color:").Append(color).Append("}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.card{border:1px solid #d8e1ea;border-radius:10px;padding:14px}.card b{display:block;font-size:12px;color:#667085}.card span{font-size:22px;font-weight:700}.section{margin-top:26px}table{border-collapse:collapse;width:100%;font-size:12px}th,td{border-bottom:1px solid #e6ebf0;padding:7px;text-align:left}th{background:#f7f9fb;position:sticky;top:0}.scroll{max-height:430px;overflow:auto;border:1px solid #e0e6ed;border-radius:10px}pre{white-space:pre-wrap;background:#101828;color:#d0d5dd;padding:16px;border-radius:10px;max-height:300px;overflow:auto}.notice{padding:14px;background:#fff7e6;border-radius:10px;color:#694f00}small{color:#667085}</style></head><body><main>");
-            html.Append("<h1>ネコシステム社 CPUファンチェッカー</h1><div class=\"sub\">検査レポート / ")
+            html.Append("<h1>").Append(H(AppInfo.ProductName)).Append("</h1><div class=\"sub\">検査レポート / ")
                 .Append(H(DateTime.Now.ToString("yyyy年M月d日 HH:mm:ss"))).Append("</div>");
             html.Append("<div class=\"verdict\"><h2>").Append(H(result.Verdict)).Append("</h2><p>")
                 .Append(H(result.Basis)).Append("</p><p><b>限界：</b>").Append(H(result.Limitation))
@@ -145,20 +163,16 @@ namespace Mknk.LaptopFanChecker
             html.Append("</tbody></table></div></div>");
             html.Append("<div class=\"section\"><h2>検出センサー（参考）</h2><pre>").Append(H(rawSensorReport)).Append("</pre></div>");
             html.Append("<div class=\"section notice\"><b>注意：</b>本ツールは故障の可能性を絞る検査補助です。CPUファンのRPMを特定できない構成では温度挙動から推定します。メーカー診断、目視、排気・異音確認を置き換えません。ファン制御値やBIOS設定は変更しません。</div>");
-            html.Append("<p><small>ネコシステム社 CPUファンチェッカー ").Append(H(AppInfo.Version))
+            html.Append("<p><small>").Append(H(AppInfo.ProductName)).Append(" ").Append(H(AppInfo.Version))
                 .Append(" / ネコシステム社 / Sensor engine: LibreHardwareMonitor 0.9.6 (MPL-2.0)</small></p>");
             html.Append("</main></body></html>");
-            File.WriteAllText(path, html.ToString(), new UTF8Encoding(true));
+            using (StreamWriter writer = CreateReportFile(path))
+                writer.Write(html.ToString());
         }
 
         private static void Card(StringBuilder html, string label, string value)
         {
             html.Append("<div class=\"card\"><b>").Append(H(label)).Append("</b><span>").Append(H(value)).Append("</span></div>");
-        }
-
-        private static string Csv(string value)
-        {
-            return "\"" + (value ?? String.Empty).Replace("\"", "\"\"") + "\"";
         }
 
         private static string H(string value)
