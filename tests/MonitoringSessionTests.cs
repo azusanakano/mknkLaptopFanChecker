@@ -15,6 +15,9 @@ internal static class MonitoringSessionTests
     {
         CheckLoadGaps(assert);
         CheckRapidRise(assert);
+        CheckCooling(assert, HeatAlertKind.SustainedHigh, 85, 24);
+        CheckCooling(assert, HeatAlertKind.IdleHigh, 80, 48);
+        CheckReload(assert);
         foreach (string interruption in new[] { "missing", "disabled", "clock", "source", "reset", "gap" })
         {
             var session = new MonitoringSession();
@@ -75,6 +78,39 @@ internal static class MonitoringSessionTests
         assert(idle != null && idle.Kind == HeatAlertKind.IdleHigh, "ten-minute monitoring outlives chart history");
         assert(longWindow.Samples.Count == 300 && longWindow.Samples[0].Timestamp == Reading(301, 82).Timestamp,
             "chart contains the latest 300 samples");
+    }
+
+    private static void CheckReload(Action<bool, string> assert)
+    {
+        var session = new MonitoringSession();
+        var settings = new AppSettings();
+        for (int i = 0; i < 24; i++) session.Record(Reading(i, 87), settings);
+        assert(session.Record(Reading(24, 87), settings, reloaded: true) == null &&
+            !session.Samples[24].CanFollow(session.Samples[23], temperatureSeries: true),
+            "reload starts new chart and alert history even with the same sensor");
+        var alert = session.Record(Reading(25, 92), settings, reloaded: true);
+        assert(alert != null && alert.Critical, "reload still checks the absolute limit");
+        assert(session.Record(Reading(26, 93), settings) == null &&
+            session.CurrentAlert != null && session.CurrentAlert.TemperatureC == 93,
+            "the screen uses the latest temperature despite notification suppression");
+        session.ResetHeatHistory();
+        assert(session.CurrentAlert == null, "reset clears the current warning");
+        assert(session.Record(Reading(27, 92), settings) == null && session.CurrentAlert != null,
+            "a new series retains suppression but still shows current heat");
+        settings.HeatMonitoringEnabled = false;
+        assert(session.Record(Reading(28, 92), settings, reloaded: true) == null && session.CurrentAlert == null,
+            "disabled monitoring stays silent on reload");
+    }
+
+    private static void CheckCooling(Action<bool, string> assert, HeatAlertKind kind, double threshold, int firstDue)
+    {
+        var session = new MonitoringSession();
+        var settings = new AppSettings();
+        for (int i = 0; i < firstDue; i++) session.Record(Reading(i, threshold), settings);
+        assert(session.Record(Reading(firstDue, 45), settings) == null, kind + " cannot start after cooling");
+        var hot = session.Record(Reading(firstDue + 1, threshold), settings);
+        assert(hot != null && hot.Kind == kind, kind + " is still due at the threshold after cooling");
+        assert(session.Record(Reading(firstDue + 2, threshold), settings) == null, kind + " suppresses repeats");
     }
 
     private static void CheckRapidRise(Action<bool, string> assert)

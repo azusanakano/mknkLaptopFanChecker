@@ -96,12 +96,8 @@ namespace Mknk.LaptopFanChecker
                 String.Equals(Path.GetFileName(directory), "runtime", StringComparison.OrdinalIgnoreCase))
             {
                 DirectoryInfo parent = Directory.GetParent(directory);
-                if (parent != null)
-                {
-                    string nativeLauncher = Path.Combine(parent.FullName, "mknkLaptopFanChecker.exe");
-                    if (File.Exists(nativeLauncher))
-                        return nativeLauncher;
-                }
+                // Only the native launcher understands --start-monitor-task.
+                return parent == null ? null : Path.Combine(parent.FullName, "mknkLaptopFanChecker.exe");
             }
             return fullPath;
         }

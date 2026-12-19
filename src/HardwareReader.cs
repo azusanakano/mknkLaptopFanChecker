@@ -171,7 +171,7 @@ namespace Mknk.LaptopFanChecker
                 Version installedDriver = SensorDriverManager.InstalledVersion();
                 if (installedDriver == null)
                     _openError = "PawnIOセンサードライバー未導入（CPU温度の取得に必要です）";
-                else if (installedDriver < SensorDriverManager.MinimumSupportedVersion)
+                else if (SensorDiagnostics.NeedsDriverUpdate(installedDriver, SensorDriverManager.MinimumSupportedVersion))
                     _openError = "PawnIO " + installedDriver + " は古いため更新が必要です";
 
                 try

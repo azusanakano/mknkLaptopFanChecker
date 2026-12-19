@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -51,6 +52,68 @@ internal static class MonitoringWindowsTests
             "visible version in the header at width " + form.Width);
     }
 
+    private static void CheckChartLines(int interval, bool sameSource, bool expectTemperature, bool expectLoad,
+        double elapsed = 1.0)
+    {
+        var start = Reading();
+        var end = Reading();
+        end.Timestamp = start.Timestamp.AddSeconds(interval);
+        end.TemperatureIsCpuDirect = !sameSource;
+        var convert = typeof(SensorSnapshot).GetMethod("ToSample", Private);
+        var samples = new[] {
+            (TelemetrySample)convert.Invoke(start, new object[] { TestPhase.Monitoring, 0.0 }),
+            (TelemetrySample)convert.Invoke(end, new object[] { TestPhase.Monitoring, elapsed })
+        };
+        using (var chart = new TelemetryChart { Size = new Size(600, 300) })
+        using (var bitmap = new Bitmap(chart.Width, chart.Height))
+        {
+            chart.SetSamples(samples);
+            chart.DrawToBitmap(bitmap, chart.ClientRectangle);
+            bool temperature = false, load = false;
+            for (int y = 40; y < bitmap.Height - 40; y++)
+            {
+                Color pixel = bitmap.GetPixel(bitmap.Width / 2, y);
+                temperature |= pixel.B > 200 && pixel.G > 155 && pixel.R < 100;
+                load |= pixel.R > 200 && pixel.G > 130 && pixel.B < 100;
+            }
+            string context = interval + " s, elapsed = " + elapsed + " s, same temperature source = " + sameSource;
+            Check(temperature == expectTemperature, "temperature line at " + context);
+            Check(load == expectLoad, "load line at " + context);
+        }
+    }
+
+    private static HeatAlert Reload(MainForm form)
+    {
+        // Stop before external notifications and logging. Never save a synthetic alarm.
+        var read = typeof(MainForm).GetMethod("ReadAndRecordSensors", Private);
+        return (HeatAlert)read.Invoke(form, new object[] { true });
+    }
+
+    private static void CheckReload(MainForm form, Reader reader, string normal)
+    {
+        var chart = Field<TelemetryChart>(form, "_chart");
+        var title = Field<Label>(form, "_resultTitle");
+        int before = Field<IList<TelemetrySample>>(chart, "_samples").Count;
+        reader.Next = () => new SensorSnapshot { TemperatureC = 88 };
+        var alert = Reload(form);
+        Check(alert != null && alert.Kind == HeatAlertKind.AbsoluteHigh && alert.Critical,
+            "first reading after reload triggers the configured temperature limit");
+        var samples = Field<IList<TelemetrySample>>(chart, "_samples");
+        Check(samples.Count == before + 1 && samples.Last().TemperatureC == 88, "record the reload exactly once");
+        Check(Reload(form) == null && title.Text.Contains("設定上限"),
+            "a repeated reload suppresses the notification but keeps the warning visible");
+        reader.Next = delegate { throw new InvalidOperationException("simulated reload failure"); };
+        bool failed = false;
+        try { Reload(form); }
+        catch (TargetInvocationException ex) { failed = ex.InnerException is InvalidOperationException; }
+        samples = Field<IList<TelemetrySample>>(chart, "_samples");
+        Check(failed && samples.Count == before + 3 && !samples.Last().TemperatureC.HasValue &&
+            title.Text.Contains("取得できません"), "a failed reload records a gap and reports an error");
+        reader.Next = Reading;
+        typeof(MainForm).GetMethod("RefreshSensors", Private).Invoke(form, null);
+        Check(title.Text == normal, "cooling restores monitoring after the warning");
+    }
+
     private static void CheckTestReports(MainForm form, Reader reader)
     {
         var begin = typeof(MainForm).GetMethod("BeginTest", Private);
@@ -78,6 +141,17 @@ internal static class MonitoringWindowsTests
         Field<CheckBox>(form, "_noiseCheck").Checked = true;
         CheckSavedReport(form, "test &lt;sensors&gt;", 71);
         Check(reader.DiagnosticReads == 1, "re-evaluation and repeat saves use the original diagnostics");
+
+        string verdict = Field<Label>(form, "_resultTitle").Text;
+        reader.Next = () => new SensorSnapshot { TemperatureC = 89 };
+        Reload(form);
+        Field<CheckBox>(form, "_noiseCheck").Checked = false;
+        Check(Field<Label>(form, "_resultTitle").Text.Contains("設定上限"), "observations cannot hide a current warning");
+        Field<CheckBox>(form, "_noiseCheck").Checked = true;
+        reader.Next = Reading;
+        refresh.Invoke(form, null);
+        Check(Field<Label>(form, "_resultTitle").Text == verdict, "cooling restores the saved test verdict");
+        CheckSavedReport(form, "test &lt;sensors&gt;", 71);
 
         begin.Invoke(form, null);
         reader.Diagnostics = delegate { throw new InvalidOperationException("diagnostic failure"); };
@@ -143,7 +217,8 @@ internal static class MonitoringWindowsTests
                 var settings = Field<AppSettings>(form, "_settings");
                 settings.MetricOverlayEnabled = false;
                 settings.HeatMonitoringEnabled = true;
-            settings.AbsoluteAlertC = 88;
+                settings.AbsoluteAlertC = 88;
+                settings.RepeatSuppressionMinutes = 10;
                 form.ShowInTaskbar = false;
                 form.Opacity = 0;
                 form.Show();
@@ -179,8 +254,14 @@ internal static class MonitoringWindowsTests
                     refresh.Invoke(form, null);
                     Check(monitor.Text == "監視中" && title.Text == normal, kind + " recovery restores both displays");
                 }
+                CheckChartLines(3, true, true, true);
+                CheckChartLines(4, true, false, false);
+                CheckChartLines(1, true, false, false, elapsed: 3.001);
+                CheckChartLines(-1, true, false, false);
+                CheckChartLines(1, false, false, true);
+                CheckReload(form, reader, normal);
                 CheckTestReports(form, reader);
-                if (failures == 0) Console.WriteLine("PASS: " + version + " title, header, tray, monitoring recovery and saved test reports");
+                if (failures == 0) Console.WriteLine("PASS: " + version + " title, header, tray, graph gaps, reload alerts, recovery and saved test reports");
                 return failures == 0 ? 0 : 1;
             }
             finally { typeof(MainForm).GetMethod("ExitApplication", Private).Invoke(form, null); }

@@ -49,7 +49,12 @@ namespace Mknk.LaptopFanChecker
             bool directTemperatureConfirmed = _lastSnapshot.TemperatureIsCpuDirect;
             if (!directTemperatureConfirmed)
             {
-                DialogResult acpi = MessageBox.Show("CPU直結温度ではなくACPI温度を使用しています。保護停止の精度が下がります。\r\nそれでも短時間テストを実行しますか？", "間接温度センサー", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                TestDurations durations = SelectedDurations();
+                string message = String.Format(
+                    "ACPI温度を使用するため、CPU直結温度に比べて保護停止の精度が下がります。\r\n\r\n" +
+                    "検査時間は合計{0}秒です。うち{1}秒間のCPU負荷設定は{2}%です。\r\nこの設定で検査を実行しますか？",
+                    durations.TotalSeconds, durations.LoadSeconds, SelectedLoadPercent());
+                DialogResult acpi = MessageBox.Show(message, "間接温度センサー", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 if (acpi != DialogResult.Yes)
                     return;
             }
@@ -188,7 +193,7 @@ namespace Mknk.LaptopFanChecker
         private void Reevaluate()
         {
             _evaluation = _test.Evaluate(_airflowCheck.Checked, _noiseCheck.Checked, _reader.Profile.CpuLogicalProcessorCount);
-            SetResultDisplay(_evaluation.Level, _evaluation.Verdict, _evaluation.Basis, _evaluation.Limitation + "  推奨: " + _evaluation.RecommendedAction);
+            ShowCurrentResult();
         }
 
         private void ObservationChanged(object sender, EventArgs e)

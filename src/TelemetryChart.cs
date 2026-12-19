@@ -69,7 +69,8 @@ namespace Mknk.LaptopFanChecker
             double clockScale = Math.Max(5.0, Math.Ceiling(maxClock));
 
             DrawPhaseBands(e.Graphics, plot, samples, minX, maxX);
-            DrawSeries(e.Graphics, plot, samples, minX, maxX, s => s.TemperatureC, 20.0, 110.0, Color.FromArgb(71, 208, 255), 2.6f);
+            DrawSeries(e.Graphics, plot, samples, minX, maxX, s => s.TemperatureC, 20.0, 110.0,
+                Color.FromArgb(71, 208, 255), 2.6f, temperatureSeries: true);
             DrawSeries(e.Graphics, plot, samples, minX, maxX, s => s.CpuLoadPercent, 0.0, 100.0, Color.FromArgb(255, 174, 66), 1.8f);
             DrawSeries(e.Graphics, plot, samples, minX, maxX, s => s.FanRpm, 0.0, fanScale, Color.FromArgb(217, 111, 255), 2.0f);
             DrawSeries(e.Graphics, plot, samples, minX, maxX, s => s.CpuClockGHz, 0.0, clockScale, Color.FromArgb(110, 220, 160), 2.0f);
@@ -178,9 +179,11 @@ namespace Mknk.LaptopFanChecker
             double maxY,
             Color color,
             float width,
-            DashStyle style = DashStyle.Solid)
+            DashStyle style = DashStyle.Solid,
+            bool temperatureSeries = false)
         {
             List<PointF> points = new List<PointF>();
+            TelemetrySample previous = null;
             using (Pen pen = new Pen(color, width))
             {
                 pen.DashStyle = style;
@@ -188,12 +191,13 @@ namespace Mknk.LaptopFanChecker
                 foreach (TelemetrySample sample in samples)
                 {
                     double? raw = selector(sample);
-                    if (!raw.HasValue)
+                    if (!raw.HasValue || (previous != null && !sample.CanFollow(previous, temperatureSeries)))
                     {
                         DrawSegment(graphics, pen, points);
                         points.Clear();
-                        continue;
                     }
+                    previous = sample;
+                    if (!raw.HasValue) continue;
                     double yValue = Math.Max(minY, Math.Min(maxY, raw.Value));
                     float x = plot.Left + (float)((sample.ElapsedSeconds - minX) / (maxX - minX) * plot.Width);
                     float y = plot.Bottom - (float)((yValue - minY) / (maxY - minY) * plot.Height);

@@ -374,7 +374,7 @@ namespace Mknk.LaptopFanChecker
             {
                 _settings.HeatMonitoringEnabled = _heatMonitorCheck.Checked;
                 _monitoring.ResetHeatHistory();
-                if (_test == null) ShowMonitoringStatus(_lastSnapshot);
+                ShowCurrentResult();
                 SaveSettingsSafely();
                 UpdateMonitorCard();
             };

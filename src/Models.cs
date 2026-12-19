@@ -162,6 +162,7 @@ namespace Mknk.LaptopFanChecker
                 ElapsedSeconds = elapsed,
                 Phase = phase,
                 TemperatureC = HasUsableTemperature ? this.TemperatureC : null,
+                TemperatureIsCpuDirect = this.TemperatureIsCpuDirect,
                 CpuLoadPercent = this.CpuLoadPercent,
                 CpuClockGHz = this.CpuClockGHz,
                 PowerMode = this.PowerMode,
@@ -180,6 +181,18 @@ namespace Mknk.LaptopFanChecker
     public sealed class TelemetrySample
     {
         internal const int MaxIntervalSeconds = 3;
+        internal bool TemperatureIsCpuDirect { get; set; }
+        internal bool StartsNewSeries { get; set; }
+
+        internal bool CanFollow(TelemetrySample previous, bool temperatureSeries)
+        {
+            if (StartsNewSeries || (temperatureSeries && TemperatureIsCpuDirect != previous.TemperatureIsCpuDirect))
+                return false;
+
+            double elapsed = ElapsedSeconds - previous.ElapsedSeconds;
+            double interval = (Timestamp - previous.Timestamp).TotalSeconds;
+            return elapsed >= 0 && elapsed <= MaxIntervalSeconds && interval >= 0 && interval <= MaxIntervalSeconds;
+        }
 
         public DateTime Timestamp { get; set; }
         public double ElapsedSeconds { get; set; }

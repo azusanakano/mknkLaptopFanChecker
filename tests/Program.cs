@@ -694,8 +694,10 @@ internal static class EvaluatorTests
         try
         {
             Directory.CreateDirectory(runtime);
-            File.WriteAllText(nativeLauncher, String.Empty);
             File.WriteAllText(managedExecutable, String.Empty);
+            Assert(!File.Exists(StartupTaskManager.ResolveStartupExecutablePath(managedExecutable)),
+                "missing native launcher cannot fall back to the GUI for --start-monitor-task");
+            File.WriteAllText(nativeLauncher, String.Empty);
             string resolved = StartupTaskManager.ResolveStartupExecutablePath(managedExecutable);
             string command = StartupTaskManager.BuildRunCommand(resolved);
             Assert(resolved == nativeLauncher &&
@@ -725,6 +727,12 @@ internal static class EvaluatorTests
         Version required = new Version(2, 2, 0, 0);
         Assert(SensorDiagnostics.ExplainMissingTemperature(null, required, false, true, 0).Contains("未導入"), "missing PawnIO diagnosis");
         Assert(SensorDiagnostics.ExplainMissingTemperature(new Version(2, 1, 0, 0), required, false, true, 0).Contains("古い"), "old PawnIO diagnosis");
+        Assert(SensorDiagnostics.ExplainMissingTemperature(new Version(2, 2, 0), required, false, true, 0).Contains("再起動"),
+            "PawnIO 2.2.0 satisfies 2.2.0.0");
+        Assert(SensorDiagnostics.ExplainMissingTemperature(new Version(2, 2, 0), new Version(2, 2, 0, 1), false, true, 0).Contains("古い"),
+            "a required nonzero PawnIO revision still matters");
+        Assert(SensorDiagnostics.ExplainMissingTemperature(new Version(2, 1, 9, 9), required, true, true, 0).Contains("古い"),
+            "a higher build cannot compensate for an older minor version");
         Assert(SensorDiagnostics.ExplainMissingTemperature(required, required, false, false, 0).Contains("管理者権限"), "non-elevated diagnosis");
         Assert(SensorDiagnostics.ExplainMissingTemperature(required, required, false, true, 0).Contains("再起動"), "unloaded PawnIO diagnosis");
         Assert(SensorDiagnostics.ExplainMissingTemperature(required, required, true, true, 2).Contains("値を読めません"), "unreadable CPU sensor diagnosis");

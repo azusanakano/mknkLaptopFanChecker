@@ -54,6 +54,15 @@ namespace Mknk.LaptopFanChecker
             return builder.ToString();
         }
 
+        internal static bool NeedsDriverUpdate(Version installed, Version required)
+        {
+            if (installed == null || required == null) return false;
+            // The uninstall entry can omit a zero revision (2.2.0 vs 2.2.0.0).
+            if (installed.Build >= 0 && installed.Revision < 0)
+                installed = new Version(installed.Major, installed.Minor, installed.Build, 0);
+            return installed < required;
+        }
+
         public static string ExplainMissingTemperature(
             Version installedDriverVersion,
             Version requiredDriverVersion,
@@ -64,7 +73,7 @@ namespace Mknk.LaptopFanChecker
             if (installedDriverVersion == null)
                 return "PawnIOセンサードライバー未導入";
 
-            if (requiredDriverVersion != null && installedDriverVersion < requiredDriverVersion)
+            if (NeedsDriverUpdate(installedDriverVersion, requiredDriverVersion))
                 return "PawnIO " + installedDriverVersion + " は古いため " + requiredDriverVersion + " 以上へ更新が必要";
 
             if (!processElevated)

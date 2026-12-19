@@ -92,7 +92,7 @@ namespace Mknk.LaptopFanChecker
         public static bool OfferInstallOrUpdate(bool startupMonitorMode, bool forceRepair)
         {
             Version installed = InstalledVersion();
-            bool update = installed != null && installed < RequiredVersion;
+            bool update = SensorDiagnostics.NeedsDriverUpdate(installed, RequiredVersion);
             if (installed != null && !update && !forceRepair)
                 return true;
 
@@ -160,7 +160,7 @@ namespace Mknk.LaptopFanChecker
                 }
 
                 Version after = InstalledVersion();
-                if (after == null || after < RequiredVersion)
+                if (after == null || SensorDiagnostics.NeedsDriverUpdate(after, RequiredVersion))
                 {
                     MessageBox.Show("導入完了を確認できませんでした。PCを再起動してから再度お試しください。", "ドライバー確認", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return false;

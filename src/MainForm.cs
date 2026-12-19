@@ -18,6 +18,7 @@ namespace Mknk.LaptopFanChecker
 
         private bool _closing;
         private SensorSnapshot _lastSnapshot;
+        private string _alertLogStatus;
         private bool _allowExit;
         private bool _initializingStartup;
         private bool _shownTrayHint;
@@ -129,49 +130,77 @@ namespace Mknk.LaptopFanChecker
         private HeatAlert RefreshSensors()
         {
             UpdateSmartBoost();
-            bool hadTemperature = _lastSnapshot != null && _lastSnapshot.HasUsableTemperature;
-            SensorSnapshot snapshot = ReadSensors();
-            _lastSnapshot = snapshot;
-            HeatAlert alert = null;
-            if (IsTestActive())
-                RecordTestSample(snapshot, _testClock.Elapsed.TotalSeconds);
-            else
-            {
-                alert = _monitoring.Record(snapshot, _settings);
-                // A finished test keeps its chart and verdict when monitoring resumes.
-                if (_test == null)
-                {
-                    _chart.SetSamples(_monitoring.Samples);
-                    if (!hadTemperature || !snapshot.HasUsableTemperature)
-                        ShowMonitoringStatus(snapshot);
-                }
-            }
-
-            UpdateMetrics(_lastSnapshot);
-            if (alert != null) HandleHeatAlert(alert, snapshot);
-            return alert;
+            return PollSensors(reload: false);
         }
 
-        private SensorSnapshot ReadSensors()
+        private HeatAlert PollSensors(bool reload)
         {
+            HeatAlert notification = ReadAndRecordSensors(reload);
+            if (notification != null) HandleHeatAlert(notification, _lastSnapshot);
+            return notification;
+        }
+
+        private HeatAlert ReadAndRecordSensors(bool reload)
+        {
+            SensorSnapshot snapshot;
             try
             {
-                SensorSnapshot snapshot = _reader.Read();
-                if (snapshot != null)
-                {
-                    _statusLabel.Text = String.IsNullOrWhiteSpace(snapshot.Error)
-                        ? "センサー更新: " + snapshot.Timestamp.ToString("HH:mm:ss")
-                        : "注意: " + snapshot.Error;
-                    return snapshot;
-                }
-                _statusLabel.Text = "センサー情報を取得できません。";
+                if (reload) _reader.Reload();
+                snapshot = _reader.Read();
             }
             catch (Exception ex)
             {
                 _statusLabel.Text = "センサー取得エラー: " + ex.Message;
+                RecordSensorReading(new SensorSnapshot(), reload);
+                // A failed read is not evidence that the driver needs installation.
+                if (reload) throw;
+                return null;
             }
-            // Keep a missing point so the graph cannot draw a line across a failed read.
-            return new SensorSnapshot();
+
+            if (snapshot == null)
+                _statusLabel.Text = "センサー情報を取得できません。";
+            else
+                _statusLabel.Text = String.IsNullOrWhiteSpace(snapshot.Error)
+                    ? "センサー更新: " + snapshot.Timestamp.ToString("HH:mm:ss")
+                    : "注意: " + snapshot.Error;
+            return RecordSensorReading(snapshot ?? new SensorSnapshot(), reload);
+        }
+
+        private HeatAlert RecordSensorReading(SensorSnapshot snapshot, bool reload)
+        {
+            _lastSnapshot = snapshot;
+            HeatAlert notification = null;
+            if (IsTestActive())
+                RecordTestSample(snapshot, _testClock.Elapsed.TotalSeconds);
+            else
+            {
+                HeatAlert previous = _monitoring.CurrentAlert;
+                notification = _monitoring.Record(snapshot, _settings, reload);
+                HeatAlert active = _monitoring.CurrentAlert;
+                if (active == null || previous == null || previous.Kind != active.Kind)
+                    _alertLogStatus = null;
+
+                // Keep the test chart while the live warning temporarily takes priority.
+                if (_test == null) _chart.SetSamples(_monitoring.Samples);
+                ShowCurrentResult();
+            }
+
+            UpdateMetrics(_lastSnapshot);
+            return notification;
+        }
+
+        private void ShowCurrentResult()
+        {
+            if (IsTestActive()) return;
+            HeatAlert active = _monitoring.CurrentAlert;
+            if (active != null)
+                SetResultDisplay(active.Critical ? VerdictLevel.Suspect : VerdictLevel.Caution, active.Title, active.Message,
+                    _alertLogStatus ?? "同じ種類の通知と記録を一時的に抑制しています。");
+            else if (_evaluation != null)
+                SetResultDisplay(_evaluation.Level, _evaluation.Verdict, _evaluation.Basis,
+                    _evaluation.Limitation + "  推奨: " + _evaluation.RecommendedAction);
+            else
+                ShowMonitoringStatus(_lastSnapshot);
         }
 
         private void ShowMonitoringStatus(SensorSnapshot snapshot)
@@ -198,10 +227,10 @@ namespace Mknk.LaptopFanChecker
             string path = String.Empty;
             try { path = HeatAlertLogger.Append(alert, snapshot, _reader.Profile); }
             catch (Exception ex) { _statusLabel.Text = "発熱警告ログの保存失敗: " + ex.Message; }
-
+            _alertLogStatus = "検知ログ: " + (String.IsNullOrWhiteSpace(path) ? "保存できませんでした" : path);
+            _resultLimit.Text = _alertLogStatus;
             SystemSounds.Exclamation.Play();
             _trayIcon.ShowBalloonTip(10000, alert.Title, alert.Message, alert.Critical ? ToolTipIcon.Error : ToolTipIcon.Warning);
-            SetResultDisplay(alert.Critical ? VerdictLevel.Suspect : VerdictLevel.Caution, alert.Title, alert.Message, "検知ログ: " + (String.IsNullOrWhiteSpace(path) ? "保存できませんでした" : path));
             if (alert.Critical && _settings.ShowWindowOnCriticalAlert)
                 ShowFromTray(rememberMode: false);
         }
@@ -303,15 +332,6 @@ namespace Mknk.LaptopFanChecker
             _resultLimit.Text = limitation;
         }
 
-        private SensorSnapshot ReloadSensors()
-        {
-            _monitoring.ResetHeatHistory();
-            _reader.Reload();
-            _lastSnapshot = _reader.Read();
-            UpdateMetrics(_lastSnapshot);
-            return _lastSnapshot ?? new SensorSnapshot();
-        }
-
         private void RepairSensorAccess(object sender, EventArgs e)
         {
             if (IsTestActive())
@@ -322,48 +342,44 @@ namespace Mknk.LaptopFanChecker
 
             _repairSensorButton.Enabled = false;
             _timer.Stop();
+            bool checkedDriver = false;
+            bool driverReady = false;
             try
             {
-                SensorSnapshot snapshot = ReloadSensors();
-                if (snapshot.HasUsableTemperature)
+                PollSensors(reload: true);
+                if (!_lastSnapshot.HasUsableTemperature)
                 {
-                    SetResultDisplay(VerdictLevel.Normal, "CPU温度の取得を確認", snapshot.TemperatureSensorName,
-                        "センサーを再初期化しました。");
-                    MessageBox.Show("CPU温度を取得できました。", "再検出完了", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
+                    checkedDriver = true;
+                    driverReady = SensorDriverManager.OfferInstallOrUpdate(false);
+                    PollSensors(reload: true);
                 }
-
-                bool driverReady = SensorDriverManager.OfferInstallOrUpdate(false);
-                snapshot = ReloadSensors();
-                if (snapshot.HasUsableTemperature)
-                {
-                    SetResultDisplay(VerdictLevel.Normal, "CPU温度の取得を確認", snapshot.TemperatureSensorName,
-                        "PawnIOドライバーを確認し、センサーを再初期化しました。");
-                    MessageBox.Show("CPU温度を取得できました。", "修復完了", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
-                }
-
-                string reason = String.IsNullOrWhiteSpace(snapshot.TemperatureFailureReason)
-                    ? "CPU温度センサーはまだ検出されていません。"
-                    : snapshot.TemperatureFailureReason;
-                SetResultDisplay(VerdictLevel.Caution, "CPU温度はまだ未検出です", reason,
-                    "PCを再起動し、他の監視ソフトを終了してから再度修復を実行してください。");
-                MessageBox.Show(
-                    reason + (driverReady ? "\r\n\r\nドライバーを有効にするため、PCを再起動してください。" : "\r\n\r\nドライバーの導入・更新は完了していません。") +
-                    "\r\nそれでも未検出なら、［検出センサー一覧］の内容をお送りください。",
-                    "CPU温度の取得確認", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             catch (Exception ex)
             {
-                _lastSnapshot = null;
-                UpdateMetrics(null);
                 MessageBox.Show("センサーの再初期化に失敗しました。\r\n" + ex.Message, "センサー修復エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
             }
             finally
             {
                 _repairSensorButton.Enabled = true;
                 if (!_closing) _timer.Start();
             }
+
+            if (_closing || _monitoring.CurrentAlert != null) return;
+            if (_lastSnapshot.HasUsableTemperature)
+            {
+                MessageBox.Show("CPU温度を取得できました。", checkedDriver ? "修復完了" : "再検出完了",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            string reason = String.IsNullOrWhiteSpace(_lastSnapshot.TemperatureFailureReason)
+                ? "CPU温度センサーはまだ検出されていません。"
+                : _lastSnapshot.TemperatureFailureReason;
+            MessageBox.Show(
+                reason + (driverReady ? "\r\n\r\nドライバーを有効にするため、PCを再起動してください。" : "\r\n\r\nドライバーの導入・更新は完了していません。") +
+                "\r\nそれでも未検出なら、［検出センサー一覧］の内容をお送りください。",
+                "CPU温度の取得確認", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         private string ReadSensorReport()

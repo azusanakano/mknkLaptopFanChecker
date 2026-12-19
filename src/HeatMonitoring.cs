@@ -31,7 +31,24 @@ namespace Mknk.LaptopFanChecker
     {
         private readonly Dictionary<HeatAlertKind, DateTime> _lastAlerts = new Dictionary<HeatAlertKind, DateTime>();
 
+        internal HeatAlert CurrentAlert { get; private set; }
+
         public HeatAlert Check(IList<TelemetrySample> history, SensorSnapshot current, AppSettings settings)
+        {
+            // Pick the highest-priority condition before suppressing repeat notifications.
+            CurrentAlert = Detect(history, current, settings);
+            if (CurrentAlert == null) return null;
+
+            DateTime previous;
+            if (_lastAlerts.TryGetValue(CurrentAlert.Kind, out previous) && current.Timestamp >= previous &&
+                (current.Timestamp - previous).TotalMinutes < settings.RepeatSuppressionMinutes)
+                return null;
+
+            _lastAlerts[CurrentAlert.Kind] = current.Timestamp;
+            return CurrentAlert;
+        }
+
+        private static HeatAlert Detect(IList<TelemetrySample> history, SensorSnapshot current, AppSettings settings)
         {
             if (!settings.HeatMonitoringEnabled || !current.HasUsableTemperature)
                 return null;
@@ -39,28 +56,28 @@ namespace Mknk.LaptopFanChecker
             DateTime now = current.Timestamp;
             double temperature = current.TemperatureC.Value;
 
-            // A suppressed high-priority alarm must not fall through to a lower-priority one.
             if (temperature >= settings.AbsoluteAlertC)
-                return AlertIfDue(HeatAlertKind.AbsoluteHigh, current, settings, true, "高温通知：設定上限に到達",
+                return CreateAlert(HeatAlertKind.AbsoluteHigh, current, true, "高温通知：設定上限に到達",
                     String.Format("CPU温度 {0:0.0}℃。負荷作業を止め、吸排気とファンを確認してください。", temperature));
 
-            List<TelemetrySample> sustained = Window(history, now, settings.SustainedSeconds);
-            if (HasCoverage(sustained, settings.SustainedSeconds) &&
-                sustained.Count(s => s.TemperatureC >= settings.SustainedAlertC) >= Math.Ceiling(sustained.Count * 0.8))
-                return AlertIfDue(HeatAlertKind.SustainedHigh, current, settings,
+            if (temperature >= settings.SustainedAlertC &&
+                IsSustained(Window(history, now, settings.SustainedSeconds), settings.SustainedSeconds, settings.SustainedAlertC, 0.8))
+                return CreateAlert(HeatAlertKind.SustainedHigh, current,
                     temperature >= settings.AbsoluteAlertC - 2.0, "異常発熱：高温が持続",
                     String.Format("{0:0}℃以上が約{1}秒続いています。冷却系と実行中の処理を確認してください。",
                         settings.SustainedAlertC, settings.SustainedSeconds));
 
-            List<TelemetrySample> idle = PairedWindow(history, now, settings.IdleHighSeconds);
-            if (SensorSnapshot.IsValidCpuLoad(current.CpuLoadPercent) && HasCoverage(idle, settings.IdleHighSeconds))
+            if (temperature >= settings.IdleHighAlertC && SensorSnapshot.IsValidCpuLoad(current.CpuLoadPercent))
             {
-                double averageLoad = idle.Average(s => s.CpuLoadPercent.Value);
-                if (averageLoad <= settings.IdleLoadMaximumPercent &&
-                    idle.Count(s => s.TemperatureC >= settings.IdleHighAlertC) >= idle.Count * 0.75)
-                    return AlertIfDue(HeatAlertKind.IdleHigh, current, settings, false, "異常発熱：低負荷なのに高温",
-                        String.Format("平均CPU負荷 {0:0}% で {1:0}℃以上が続いています。埃詰まりやファン停止の疑いがあります。",
-                            averageLoad, settings.IdleHighAlertC));
+                var idle = PairedWindow(history, now, settings.IdleHighSeconds);
+                if (IsSustained(idle, settings.IdleHighSeconds, settings.IdleHighAlertC, 0.75))
+                {
+                    double averageLoad = idle.Average(s => s.CpuLoadPercent.Value);
+                    if (averageLoad <= settings.IdleLoadMaximumPercent)
+                        return CreateAlert(HeatAlertKind.IdleHigh, current, false, "異常発熱：低負荷なのに高温",
+                            String.Format("平均CPU負荷 {0:0}% で {1:0}℃以上が続いています。埃詰まりやファン停止の疑いがあります。",
+                                averageLoad, settings.IdleHighAlertC));
+                }
             }
 
             if (temperature < settings.RapidRiseMinimumC) return null;
@@ -72,20 +89,20 @@ namespace Mknk.LaptopFanChecker
             double rise = temperature - lowest.TemperatureC.Value;
             if (rise < settings.RapidRiseDeltaC) return null;
 
-            return AlertIfDue(HeatAlertKind.RapidRise, current, settings, temperature >= settings.SustainedAlertC,
+            return CreateAlert(HeatAlertKind.RapidRise, current, temperature >= settings.SustainedAlertC,
                 "異常発熱：急上昇", String.Format("CPU温度が約{0:0}秒で +{1:0.0}℃ 上昇し、{2:0.0}℃です。",
                 (now - lowest.Timestamp).TotalSeconds, rise, temperature));
         }
 
-        private HeatAlert AlertIfDue(HeatAlertKind kind, SensorSnapshot current, AppSettings settings,
+        private static bool IsSustained(IList<TelemetrySample> samples, int seconds, double threshold, double fraction)
+        {
+            return HasCoverage(samples, seconds) &&
+                samples.Count(s => s.TemperatureC >= threshold) >= samples.Count * fraction;
+        }
+
+        private static HeatAlert CreateAlert(HeatAlertKind kind, SensorSnapshot current,
             bool critical, string title, string message)
         {
-            DateTime previous;
-            if (_lastAlerts.TryGetValue(kind, out previous) && current.Timestamp >= previous &&
-                (current.Timestamp - previous).TotalMinutes < settings.RepeatSuppressionMinutes)
-                return null;
-
-            _lastAlerts[kind] = current.Timestamp;
             return new HeatAlert
             {
                 Kind = kind,
