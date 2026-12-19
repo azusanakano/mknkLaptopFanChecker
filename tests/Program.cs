@@ -13,6 +13,7 @@ internal static class EvaluatorTests
         try
         {
             DirectRpmNormal();
+            CoolingNearCutoff();
             FanTestSessionTests.Run(Assert);
             MonitoringSessionTests.Run(Assert);
             ZeroRpmHotIsSuspect();
@@ -38,6 +39,7 @@ internal static class EvaluatorTests
             CoolingCompatibilityTests.Run(Assert);
             DesktopCoolingEvaluation();
             MetricOverlaySettingsRoundTrip();
+            SettingsReplacement();
             InvalidAlertSettingsAreIsolated();
             MissingFanBaselineIsNotZero();
             StartupRunCommandUsesNativeLauncher();
@@ -107,6 +109,41 @@ internal static class EvaluatorTests
     private static EvaluationResult Evaluate(List<TelemetrySample> samples)
     {
         return FanTestEvaluator.Evaluate(samples, 92, true, false, TestPhase.Complete);
+    }
+
+    private static void CoolingNearCutoff()
+    {
+        foreach (bool direct in new[] { true, false })
+        {
+            var samples = PoweredTest(direct, 25, 22);
+            foreach (var sample in samples)
+                if (sample.Phase != TestPhase.Idle) sample.TemperatureC = 90;
+            var hot = Evaluate(samples);
+            Assert(hot.Level == VerdictLevel.Suspect && hot.Verdict.Contains("冷却不足"),
+                "90 C through cooldown must not pass even when RPM rises: " + hot.Verdict);
+            Assert(hot.DirectRpmAssessment == direct && hot.Basis.Contains("2200 RPM") == direct &&
+                hot.Verdict.Contains("間接判定") != direct, "identify the available evidence for poor cooling");
+            foreach (var sample in samples)
+                if (sample.Phase == TestPhase.Cooldown) sample.TemperatureC = 88;
+            Assert(Evaluate(samples).Level == VerdictLevel.Normal, "exactly 2 C cooling is outside the persistent heat rule");
+            foreach (var sample in samples)
+                if (sample.Phase == TestPhase.Load) sample.TemperatureC = 86;
+            var warmer = Evaluate(samples);
+            Assert(warmer.CooldownDropC == -2 && warmer.Basis.Contains("上昇") && !warmer.Basis.Contains("-2"),
+                "describe an increase in temperature during cooldown");
+            foreach (var sample in samples)
+            {
+                if (sample.Phase == TestPhase.Cooldown) sample.TemperatureC = 89;
+                if (sample.Phase == TestPhase.Load) sample.DynamicPl1W = sample.CpuPackagePowerW = 7;
+            }
+            Assert(Evaluate(samples).Level == VerdictLevel.Suspect, "late heat at cutoff minus three overrides a power warning");
+            Assert(FanTestEvaluator.Evaluate(samples, 95, true, false, TestPhase.Complete).Level == VerdictLevel.Caution,
+                "the test's own cutoff determines the warning threshold");
+            if (!direct) continue;
+            foreach (var sample in samples)
+                if (sample.Phase == TestPhase.Load) sample.FanRpm = 0;
+            Assert(Evaluate(samples).Verdict.Contains("回転"), "no rotation at high temperature has its own warning");
+        }
     }
 
     private static void PowerLimitedCooling()
@@ -304,6 +341,10 @@ internal static class EvaluatorTests
         List<TelemetrySample> history = new List<TelemetrySample>();
         for (int i = 0; i <= 65; i++) history.Add(MonitorSample(start.AddSeconds(i), 82, 8));
         SensorSnapshot current = Snapshot(start.AddSeconds(65), 82, 8, 0);
+        current.CpuLoadPercent = null;
+        Assert(detector.Check(history, current, settings) == null,
+            "a valid historical average does not establish current low load when the sensor is missing");
+        current.CpuLoadPercent = 8;
         HeatAlert alert = detector.Check(history, current, settings);
         Assert(alert != null && alert.Kind == HeatAlertKind.IdleHigh, "idle high alert");
     }
@@ -365,6 +406,9 @@ internal static class EvaluatorTests
             string html = File.ReadAllText(saved.HtmlPath);
             string[] csv = File.ReadAllLines(saved.CsvPath);
             Assert(html.Contains(AppInfo.ProductName + " " + AppInfo.Version + " / "), "report shows the application version");
+            Assert(result.CooldownChangeText.Contains("低下") && result.Basis.Contains(result.CooldownChangeText) &&
+                html.Contains("冷却工程の温度変化</b><span>" + result.CooldownChangeText + "</span>"),
+                "report and verdict describe the same cooling direction");
             Assert(saved.HtmlPath != second.HtmlPath && saved.CsvPath != second.CsvPath &&
                 html.Contains("CPU Package / CPU Fan") && File.ReadAllText(second.HtmlPath).Contains("&lt;second&gt;"),
                 "rapid saves preserve both reports and escape raw sensor names");
@@ -530,6 +574,43 @@ internal static class EvaluatorTests
                 "an invalid overlay position leaves the chosen display mode intact");
         }
         finally { File.Delete(path); }
+    }
+
+    private static void SettingsReplacement()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "FanSettings-" + Guid.NewGuid().ToString("N"));
+        string path = Path.Combine(directory, "settings.ini");
+        try
+        {
+            var settings = new AppSettings { AbsoluteAlertC = 93 };
+            settings.Save(path);
+            string original = File.ReadAllText(path);
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var reader = new StreamReader(stream))
+            {
+                settings.AbsoluteAlertC = 96;
+                settings.Save(path);
+                Assert(reader.ReadToEnd() == original, "a reader of the previous settings must keep a complete copy");
+                Assert(AppSettings.Load(path).AbsoluteAlertC == 96, "new readers see the replacement settings");
+            }
+            if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+            {
+                bool blocked = false;
+                using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    settings.AbsoluteAlertC = 90;
+                    try { settings.Save(path); }
+                    catch (IOException) { blocked = true; }
+                }
+                Assert(blocked && AppSettings.Load(path).AbsoluteAlertC == 96, "a failed replacement keeps the previous settings");
+            }
+            Assert(Directory.GetFiles(directory).Length == 1, "no leftover files after a settings update");
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+            if (Directory.Exists(directory)) Directory.Delete(directory);
+        }
     }
 
     private static SensorRecord Clock(string name, double? mhz)

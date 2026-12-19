@@ -88,7 +88,34 @@ namespace Mknk.LaptopFanChecker
 
         internal void Save(string path)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
+            path = Path.GetFullPath(path);
+            string directory = Path.GetDirectoryName(path);
+            Directory.CreateDirectory(directory);
+            // Finish writing on the same volume before replacing the last good settings.
+            string temporary = Path.Combine(directory, Path.GetRandomFileName());
+            var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            try
+            {
+                using (stream)
+                using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+                    writer.Write(Serialize());
+
+                if (File.Exists(path))
+                    File.Replace(temporary, path, null);
+                else
+                    File.Move(temporary, path);
+            }
+            catch
+            {
+                try { File.Delete(temporary); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                throw;
+            }
+        }
+
+        private string Serialize()
+        {
             StringBuilder builder = new StringBuilder();
             builder.AppendLine("# mknkLaptopFanChecker settings");
             Append(builder, "AbsoluteAlertC", AbsoluteAlertC);
@@ -112,7 +139,7 @@ namespace Mknk.LaptopFanChecker
             Append(builder, "SmartBoostEnabled", SmartBoostEnabled);
             if (LastSmartBoostAttemptUtc.HasValue)
                 Append(builder, "LastSmartBoostAttemptUtc", LastSmartBoostAttemptUtc.Value.ToString("o", CultureInfo.InvariantCulture));
-            File.WriteAllText(path, builder.ToString(), new UTF8Encoding(false));
+            return builder.ToString();
         }
 
         private static void Append(StringBuilder builder, string key, object value)

@@ -36,7 +36,7 @@ namespace Mknk.LaptopFanChecker
             {
                 TimeSpan interval = snapshot.Timestamp - _heatHistory[_heatHistory.Count - 1].Timestamp;
                 if (_directTemperature != snapshot.TemperatureIsCpuDirect ||
-                    interval < TimeSpan.Zero || interval.TotalSeconds > HeatAnomalyDetector.MaxSampleIntervalSeconds)
+                    interval < TimeSpan.Zero || interval.TotalSeconds > TelemetrySample.MaxIntervalSeconds)
                     ResetHeatHistory();
             }
 

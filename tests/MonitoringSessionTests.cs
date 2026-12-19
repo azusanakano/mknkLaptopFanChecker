@@ -13,6 +13,8 @@ internal static class MonitoringSessionTests
 
     public static void Run(Action<bool, string> assert)
     {
+        CheckLoadGaps(assert);
+        CheckRapidRise(assert);
         foreach (string interruption in new[] { "missing", "disabled", "clock", "source", "reset", "gap" })
         {
             var session = new MonitoringSession();
@@ -73,5 +75,73 @@ internal static class MonitoringSessionTests
         assert(idle != null && idle.Kind == HeatAlertKind.IdleHigh, "ten-minute monitoring outlives chart history");
         assert(longWindow.Samples.Count == 300 && longWindow.Samples[0].Timestamp == Reading(301, 82).Timestamp,
             "chart contains the latest 300 samples");
+    }
+
+    private static void CheckRapidRise(Action<bool, string> assert)
+    {
+        var settings = new AppSettings();
+        var session = new MonitoringSession();
+        for (int i = 0; i < 60; i++)
+            session.Record(Reading(i, i < 30 ? 72 : 60 + (i - 30) * 0.5), settings);
+        var rise = session.Record(Reading(60, 75), settings);
+        assert(rise != null && rise.Kind == HeatAlertKind.RapidRise && rise.Message.Contains("30秒"),
+            "a 15 C rise within the last minute can start after the first sample");
+        assert(session.Record(Reading(61, 76), settings) == null, "repeated rapid rises are suppressed");
+
+        session = new MonitoringSession();
+        session.Record(Reading(0, 60), settings);
+        for (int i = 1; i <= 60; i++) session.Record(Reading(i, 70), settings);
+        assert(session.Record(Reading(61, 75), settings) == null, "an old minimum falls outside the window");
+    }
+
+    private static void CheckLoadGaps(Action<bool, string> assert)
+    {
+        var settings = new AppSettings();
+        foreach (double? missing in new double?[] { null, -1, 101, Double.NaN, Double.PositiveInfinity })
+        {
+            var session = new MonitoringSession();
+            HeatAlert alert = null;
+            for (int i = 0; i <= 60; i++)
+            {
+                var sample = Reading(i, 82);
+                if (i >= 12 && i < 48) sample.CpuLoadPercent = missing;
+                alert = session.Record(sample, settings) ?? alert;
+            }
+            assert(alert == null, "unobserved load cannot establish low CPU usage across a 36-second gap");
+            for (int i = 61; i <= 108 && alert == null; i++)
+                alert = session.Record(Reading(i, 82), settings);
+            assert(alert != null && alert.Kind == HeatAlertKind.IdleHigh, "fresh idle coverage after a load gap");
+        }
+
+        var brief = new MonitoringSession();
+        var hot = new MonitoringSession();
+        HeatAlert sustained = null;
+        for (int i = 0; i < 48; i++)
+        {
+            var sample = Reading(i, 82);
+            if (i == 20 || i == 21) sample.CpuLoadPercent = null;
+            brief.Record(sample, settings);
+            var noLoad = Reading(i, 87);
+            noLoad.CpuLoadPercent = null;
+            sustained = hot.Record(noLoad, settings) ?? sustained;
+        }
+        assert(sustained != null && sustained.Kind == HeatAlertKind.SustainedHigh,
+            "temperature-only alerts survive missing CPU load");
+        var current = Reading(48, 82);
+        current.CpuLoadPercent = null;
+        assert(brief.Record(current, settings) == null, "do not claim low load without a current reading");
+        var recovered = brief.Record(Reading(49, 82), settings);
+        assert(recovered != null && recovered.Kind == HeatAlertKind.IdleHigh,
+            "up to three seconds between paired readings is acceptable");
+
+        var delayed = new MonitoringSession();
+        HeatAlert early = null;
+        for (int i = 0; i <= 60; i++)
+        {
+            var sample = Reading(i, 82);
+            if (i >= 20 && i <= 22) sample.CpuLoadPercent = null;
+            early = delayed.Record(sample, settings) ?? early;
+        }
+        assert(early == null, "four seconds between paired readings starts a new idle window");
     }
 }

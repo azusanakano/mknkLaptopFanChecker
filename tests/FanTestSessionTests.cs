@@ -17,16 +17,18 @@ internal static class FanTestSessionTests
         var durations = TestDurations.Quick();
         var run = new FanTestSession(Reading(48), durations, 80, 92);
         durations.IdleSeconds = 100;
+        for (int i = 1; i < 9; i++) run.Record(Reading(50), i);
         run.Record(Reading(50), 9.9);
         assert(run.Phase == TestPhase.Idle && run.TotalSeconds == 70, "the current run owns its preset");
         run.Record(Reading(50), 10);
-        assert(run.Phase == TestPhase.Load && run.Samples[2].Phase == TestPhase.Idle,
+        int firstLoad = run.Samples.Count;
+        assert(run.Phase == TestPhase.Load && run.Samples[firstLoad - 1].Phase == TestPhase.Idle,
             "transition samples belong to the phase that produced them");
         run.RecordWorkerCount(4);
         for (int i = 11; i <= 40; i++) run.Record(Reading(84), i);
-        assert(run.Phase == TestPhase.Cooldown && run.Samples[3].ElapsedSeconds == 11,
+        assert(run.Phase == TestPhase.Cooldown && run.Samples[firstLoad].ElapsedSeconds == 11,
             "elapsed time controls the load interval independently of wall-clock changes");
-        var sample = run.Samples[3];
+        var sample = run.Samples[firstLoad];
         assert(sample.CpuClockGHz == 2.6 && sample.PowerMode == WindowsPowerMode.Balanced &&
             sample.DynamicPl1W == 25 && sample.CpuPackagePowerW == 21, "session retains power and clock readings");
         for (int i = 41; i <= 70; i++) run.Record(Reading(55), i);
@@ -47,6 +49,7 @@ internal static class FanTestSessionTests
             "partial CPU coverage preserves the abnormal noise recommendation");
 
         CheckTemperatureSources(assert);
+        CheckSamplingIntervals(assert);
         foreach (SensorSnapshot invalid in new[] { null, Reading(null), Reading(Double.NaN), Reading(Double.PositiveInfinity),
             Reading(0), Reading(-1) })
         {
@@ -63,12 +66,48 @@ internal static class FanTestSessionTests
                 hot.Evaluate(false, false, 8).Level == VerdictLevel.Suspect, "cutoff wins at second " + at);
         }
         var stopped = new FanTestSession(Reading(50, false), TestDurations.Standard(), 70, 85);
-        stopped.Record(Reading(51, false), 20);
+        for (int i = 1; i <= 20; i++) stopped.Record(Reading(51, false), i);
         assert(stopped.Phase == TestPhase.Load && stopped.LoadSeconds == 60, "confirmed indirect sensor can start load");
         stopped.Abort();
         var aborted = stopped.Evaluate(false, false, 8);
         assert(stopped.Phase == TestPhase.Aborted && !aborted.CompletedAllPhases && aborted.SafetyCutoffC == 85 &&
             !aborted.Limitation.Contains("負荷対象"), "new run cannot inherit parameters or worker counts");
+    }
+
+    private static void CheckSamplingIntervals(Action<bool, string> assert)
+    {
+        foreach (int last in new[] { 7, 37, 67 })
+        {
+            var run = new FanTestSession(Reading(50), TestDurations.Quick(), 80, 92);
+            for (int i = 1; i <= last; i++) run.Record(Reading(60), i);
+            run.Record(Reading(70), last + 3.001);
+            var result = run.Evaluate(true, false, 8);
+            assert(!run.IsActive && !result.CompletedAllPhases && result.Level == VerdictLevel.Unknown &&
+                result.Verdict.Contains("測定") && run.Samples.Count == last + 1,
+                "a gap must not cross a phase boundary after second " + last + ": " + run.Phase);
+            run.Record(Reading(92), last + 5);
+            assert(run.Samples.Count == last + 1, "late callbacks cannot resume an interrupted run");
+
+            run = new FanTestSession(Reading(50), TestDurations.Quick(), 80, 92);
+            for (int i = 1; i <= last; i++) run.Record(Reading(60), i);
+            run.Record(Reading(70), last + 3);
+            assert(run.Phase == (last == 7 ? TestPhase.Load : last == 37 ? TestPhase.Cooldown : TestPhase.Complete),
+                "a three-second gap is accepted at second " + last);
+        }
+        var blocked = new FanTestSession(Reading(50), TestDurations.Quick(), 80, 92);
+        for (int i = 1; i <= 10; i++) blocked.Record(Reading(50), i);
+        assert(blocked.IsSamplingCurrent(13), "workers tolerate a three-second interval");
+        blocked.Record(Reading(65), 13);
+        assert(blocked.IsSamplingCurrent(16) && !blocked.IsSamplingCurrent(16.01),
+            "a fresh temperature extends the worker deadline, polling alone cannot");
+        blocked.Record(Reading(60), 16);
+        assert(blocked.Phase == TestPhase.SamplingInterrupted && ReportWriter.PhaseName(blocked.Phase).Contains("測定"),
+            "a reading queued before expiry cannot resurrect workers that already stopped");
+
+        var hot = new FanTestSession(Reading(50), TestDurations.Quick(), 80, 92);
+        hot.Record(Reading(92), 10);
+        assert(hot.Phase == TestPhase.SafetyStop && hot.Evaluate(false, false, 8).MaximumTemperatureC == 92,
+            "a dangerous reading still triggers protection after a delay");
     }
 
     private static void CheckTemperatureSources(Action<bool, string> assert)
@@ -96,11 +135,11 @@ internal static class FanTestSessionTests
                     "stop before mixing sources at " + at + " (direct=" + direct + ")");
             }
             var hot = new FanTestSession(Reading(50, direct), TestDurations.Quick(), 80, 92);
-            hot.Record(Reading(55, direct), 10);
+            for (int i = 1; i <= 10; i++) hot.Record(Reading(55, direct), i);
             hot.Record(Reading(92, !direct), 11);
             var safety = hot.Evaluate(false, false, 8);
             assert(hot.Phase == TestPhase.SafetyStop && safety.Level == VerdictLevel.Suspect &&
-                safety.MaximumTemperatureC == 92 && hot.Samples[2].Phase == TestPhase.SafetyStop,
+                safety.MaximumTemperatureC == 92 && hot.Samples[11].Phase == TestPhase.SafetyStop,
                 "keep a hot reading from a different source for protection only");
 
             var stable = new FanTestSession(Reading(50, direct), TestDurations.Quick(), 80, 92);

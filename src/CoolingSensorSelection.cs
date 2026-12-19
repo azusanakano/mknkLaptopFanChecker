@@ -27,7 +27,8 @@ namespace Mknk.LaptopFanChecker
         {
             double sum = 0.0;
             int weights = 0;
-            foreach (IGrouping<string, SensorRecord> cpu in records.Where(r => r.IsCpu && Is(r.SensorType, "Load") && Valid(r.Value, 0, 100.5)).GroupBy(r => r.HardwareKey))
+            var loads = records.Where(r => r.IsCpu && Is(r.SensorType, "Load") && SensorSnapshot.IsValidCpuLoad(r.Value));
+            foreach (IGrouping<string, SensorRecord> cpu in loads.GroupBy(r => r.HardwareKey))
             {
                 SensorRecord total = cpu.FirstOrDefault(r => Contains(r.SensorName, "total"));
                 List<SensorRecord> cores = cpu.Where(r => Contains(r.SensorName, "core") && !Contains(r.SensorName, "max") && !Contains(r.SensorName, "average")).ToList();

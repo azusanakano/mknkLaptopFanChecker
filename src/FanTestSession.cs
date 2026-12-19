@@ -9,14 +9,17 @@ namespace Mknk.LaptopFanChecker
         private readonly bool _startedWithDirectTemperature;
         private readonly int _idleSeconds;
         private readonly int _cooldownSeconds;
-        private readonly double _safetyCutoffC;
         private readonly List<TelemetrySample> _samples = new List<TelemetrySample>();
+        private readonly object _samplingLock = new object();
+        private double _lastSampleSeconds;
+        private bool _samplingExpired;
         private double _phaseStarted;
         private int _workerCount;
 
         public TestPhase Phase { get; private set; }
         public int LoadPercent { get; private set; }
         public int LoadSeconds { get; private set; }
+        public double SafetyCutoffC { get; private set; }
         public int TotalSeconds { get; private set; }
         public IList<TelemetrySample> Samples { get; private set; }
         public bool IsActive
@@ -32,7 +35,7 @@ namespace Mknk.LaptopFanChecker
             TotalSeconds = durations.TotalSeconds;
             LoadSeconds = durations.LoadSeconds;
             LoadPercent = loadPercent;
-            _safetyCutoffC = safetyCutoffC;
+            SafetyCutoffC = safetyCutoffC;
             Samples = _samples.AsReadOnly();
             Phase = TestPhase.Idle;
             Record(initial, 0);
@@ -49,9 +52,10 @@ namespace Mknk.LaptopFanChecker
 
             // CPU and ACPI readings are not comparable. A hot reading still triggers protection.
             bool changed = snapshot.TemperatureIsCpuDirect != _startedWithDirectTemperature;
-            if (snapshot.TemperatureC >= _safetyCutoffC)
+            bool timely = CheckSampling(elapsedSeconds, received: true);
+            if (snapshot.TemperatureC >= SafetyCutoffC)
             {
-                _samples.Add(snapshot.ToSample(changed ? TestPhase.SafetyStop : Phase, elapsedSeconds));
+                _samples.Add(snapshot.ToSample(changed || !timely ? TestPhase.SafetyStop : Phase, elapsedSeconds));
                 Phase = TestPhase.SafetyStop;
                 return;
             }
@@ -60,9 +64,33 @@ namespace Mknk.LaptopFanChecker
                 Phase = TestPhase.SensorChanged;
                 return;
             }
+            if (!timely)
+            {
+                Phase = TestPhase.SamplingInterrupted;
+                return;
+            }
 
             _samples.Add(snapshot.ToSample(Phase, elapsedSeconds));
             AdvancePhase(elapsedSeconds);
+        }
+
+        // Workers check the same monotonic clock while the UI may be blocked in a sensor read.
+        public bool IsSamplingCurrent(double elapsedSeconds)
+        {
+            return CheckSampling(elapsedSeconds, received: false);
+        }
+
+        private bool CheckSampling(double elapsedSeconds, bool received)
+        {
+            lock (_samplingLock)
+            {
+                // Once a worker stops, a delayed callback must not revive this run.
+                double interval = elapsedSeconds - _lastSampleSeconds;
+                if (interval > TelemetrySample.MaxIntervalSeconds || (received && interval < 0))
+                    _samplingExpired = true;
+                if (received && !_samplingExpired) _lastSampleSeconds = elapsedSeconds;
+                return !_samplingExpired;
+            }
         }
 
         private void AdvancePhase(double elapsedSeconds)
@@ -92,7 +120,7 @@ namespace Mknk.LaptopFanChecker
 
         public EvaluationResult Evaluate(bool airflowConfirmed, bool abnormalNoise, int? logicalProcessors)
         {
-            EvaluationResult result = FanTestEvaluator.Evaluate(Samples, _safetyCutoffC, airflowConfirmed, abnormalNoise, Phase);
+            EvaluationResult result = FanTestEvaluator.Evaluate(Samples, SafetyCutoffC, airflowConfirmed, abnormalNoise, Phase);
             if (_workerCount > 0 && _workerCount < logicalProcessors)
             {
                 result.Limitation += String.Format(" 負荷対象は {0}/{1} 論理プロセッサで、CPU全体の検査ではありません。", _workerCount, logicalProcessors);

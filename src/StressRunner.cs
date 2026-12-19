@@ -25,6 +25,11 @@ namespace Mknk.LaptopFanChecker
 
         public void Start(int targetPercent, int maximumSeconds)
         {
+            Start(targetPercent, maximumSeconds, null);
+        }
+
+        internal void Start(int targetPercent, int maximumSeconds, Func<bool> canContinue)
+        {
             lock (_sync)
             {
                 StopInternal();
@@ -38,7 +43,7 @@ namespace Mknk.LaptopFanChecker
                 {
                     CancellationToken token = _cancellation.Token;
                     Task worker = Task.Factory.StartNew(
-                        delegate { WorkerLoop(token, duty, duration); },
+                        delegate { WorkerLoop(token, duty, duration, canContinue); },
                         token,
                         TaskCreationOptions.LongRunning,
                         TaskScheduler.Default);
@@ -74,7 +79,7 @@ namespace Mknk.LaptopFanChecker
             _workers = null;
         }
 
-        private static void WorkerLoop(CancellationToken token, int dutyPercent, int maximumSeconds)
+        private static void WorkerLoop(CancellationToken token, int dutyPercent, int maximumSeconds, Func<bool> canContinue)
         {
             try { Thread.CurrentThread.Priority = ThreadPriority.BelowNormal; }
             catch { }
@@ -86,7 +91,8 @@ namespace Mknk.LaptopFanChecker
 
             Stopwatch lifetime = Stopwatch.StartNew();
             Stopwatch watch = new Stopwatch();
-            while (!token.IsCancellationRequested && lifetime.Elapsed.TotalSeconds < maximumSeconds)
+            while (!token.IsCancellationRequested && lifetime.Elapsed.TotalSeconds < maximumSeconds &&
+                (canContinue == null || canContinue()))
             {
                 watch.Restart();
                 while (watch.ElapsedMilliseconds < busyMilliseconds && !token.IsCancellationRequested)

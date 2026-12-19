@@ -57,11 +57,20 @@ internal static class MonitoringWindowsTests
         var record = typeof(MainForm).GetMethod("RecordTestSample", Private);
         var refresh = typeof(MainForm).GetMethod("RefreshSensors", Private);
         var abort = typeof(MainForm).GetMethod("AbortTest", Private);
+        var startup = Field<CheckBox>(form, "_startupCheck");
+        var repair = Field<Button>(form, "_repairSensorButton");
+        var monitor = Field<Label>(form, "_monitorValue");
+        // Simulate the enabled control without invoking Windows registration in demo mode.
+        startup.Enabled = true;
         reader.Diagnostics = () => "test <sensors>";
         begin.Invoke(form, null);
+        Check(!startup.Enabled && !repair.Enabled, "block registration and sensor repair during testing");
+        Check(monitor.Text == "検査中" && Field<Label>(form, "_monitorDetail").Text.Contains("92℃"),
+            "show the test protection threshold instead of the monitoring threshold");
         for (int i = 1; i <= 70; i++)
             record.Invoke(form, new object[] { Reading(), (double)i });
         Check(reader.DiagnosticReads == 1, "capture sensor diagnostics when the test finishes");
+        Check(!startup.Enabled && repair.Enabled && monitor.Text == "監視中", "restore demo controls after completion");
 
         reader.Diagnostics = () => "later monitoring";
         refresh.Invoke(form, null);
@@ -78,15 +87,29 @@ internal static class MonitoringWindowsTests
         Check(reader.DiagnosticReads == 2, "a failed capture must not reuse a previous or later reading");
 
         begin.Invoke(form, null);
-        record.Invoke(form, new object[] { Reading(), 10.0 });
+        for (int i = 1; i <= 10; i++)
+            record.Invoke(form, new object[] { Reading(), (double)i });
         reader.Diagnostics = () => "changed source";
         reader.Next = () => new SensorSnapshot { TemperatureC = 65, TemperatureIsCpuDirect = true };
         refresh.Invoke(form, null);
         Check(Field<Label>(form, "_resultTitle").Text.Contains("取得元") && Field<Button>(form, "_startButton").Enabled &&
             !Field<Button>(form, "_stopButton").Enabled && Field<Button>(form, "_reportButton").Enabled,
             "a source change during load stops the run and enables saving");
-        CheckSavedReport(form, "changed source", 2);
+        CheckSavedReport(form, "changed source", 11);
         Check(reader.DiagnosticReads == 3, "the interrupted test captures its own diagnostics once");
+
+        reader.Next = Reading;
+        refresh.Invoke(form, null);
+        begin.Invoke(form, null);
+        for (int i = 1; i <= 15; i++)
+            record.Invoke(form, new object[] { Reading(), (double)i });
+        reader.Diagnostics = () => "interrupted load";
+        record.Invoke(form, new object[] { Reading(), 40.0 });
+        Check(Field<Label>(form, "_resultTitle").Text.Contains("測定") && Field<Button>(form, "_startButton").Enabled &&
+            !Field<Button>(form, "_stopButton").Enabled && monitor.Text == "監視中",
+            "a long delay during load ends the test and restores monitoring");
+        Check(Field<Button>(form, "_reportButton").Enabled, "allow saving a test interrupted by a sampling gap");
+        CheckSavedReport(form, "interrupted load", 16);
     }
 
     private static void CheckSavedReport(MainForm form, string expected, int count)
@@ -120,6 +143,7 @@ internal static class MonitoringWindowsTests
                 var settings = Field<AppSettings>(form, "_settings");
                 settings.MetricOverlayEnabled = false;
                 settings.HeatMonitoringEnabled = true;
+            settings.AbsoluteAlertC = 88;
                 form.ShowInTaskbar = false;
                 form.Opacity = 0;
                 form.Show();

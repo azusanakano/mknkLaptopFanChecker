@@ -14,7 +14,8 @@ namespace Mknk.LaptopFanChecker
         Aborted,
         SafetyStop,
         SensorLost,
-        SensorChanged
+        SensorChanged,
+        SamplingInterrupted
     }
 
     public enum VerdictLevel
@@ -148,6 +149,11 @@ namespace Mknk.LaptopFanChecker
             get { return TemperatureC > 0 && TemperatureC < Double.PositiveInfinity; }
         }
 
+        internal static bool IsValidCpuLoad(double? percent)
+        {
+            return percent >= 0 && percent <= 100.5;
+        }
+
         internal TelemetrySample ToSample(TestPhase phase, double elapsed)
         {
             return new TelemetrySample
@@ -173,6 +179,8 @@ namespace Mknk.LaptopFanChecker
 
     public sealed class TelemetrySample
     {
+        internal const int MaxIntervalSeconds = 3;
+
         public DateTime Timestamp { get; set; }
         public double ElapsedSeconds { get; set; }
         public TestPhase Phase { get; set; }
@@ -230,6 +238,16 @@ namespace Mknk.LaptopFanChecker
         public double? MaximumTemperatureC { get; set; }
         public double? CooldownEndTemperatureC { get; set; }
         public double? CooldownDropC { get; set; }
+        public string CooldownChangeText
+        {
+            get
+            {
+                if (!CooldownDropC.HasValue) return "未測定";
+                double drop = Math.Round(CooldownDropC.Value, 1, MidpointRounding.AwayFromZero);
+                if (drop == 0) return "0.0℃";
+                return Math.Abs(drop).ToString("0.0", CultureInfo.InvariantCulture) + (drop > 0 ? "℃低下" : "℃上昇");
+            }
+        }
         public double? BaselineFanRpm { get; set; }
         public double? MaximumFanRpm { get; set; }
         public double? FanIncreaseRpm { get; set; }

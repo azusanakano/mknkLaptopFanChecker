@@ -160,7 +160,7 @@ namespace Mknk.LaptopFanChecker
             Card(html, "CPU消費電力（負荷中の平均）", PowerMetrics.FormatWatts(
                 load.Where(s => PowerMetrics.Valid(s.CpuPackagePowerW)).Average(s => s.CpuPackagePowerW)));
             Card(html, "最高CPU温度", Number(result.MaximumTemperatureC, "0.0") + " ℃");
-            Card(html, "冷却工程の低下", Number(result.CooldownDropC, "0.0") + " ℃");
+            Card(html, "冷却工程の温度変化", result.CooldownChangeText);
             Card(html, "最大ファン回転", Number(result.MaximumFanRpm, "0") + " RPM");
             Card(html, "待機時からの増加", Number(result.FanIncreaseRpm, "+0;-0;0") + " RPM");
             Card(html, "判定方式", result.DirectRpmAssessment ? "RPM直接＋温度" : "温度挙動による間接");
@@ -233,6 +233,7 @@ namespace Mknk.LaptopFanChecker
                 case TestPhase.SafetyStop: return "高温停止";
                 case TestPhase.SensorLost: return "温度取得不能で停止";
                 case TestPhase.SensorChanged: return "温度の取得元変更で停止";
+                case TestPhase.SamplingInterrupted: return "温度測定の中断で停止";
                 default: return "常時監視";
             }
         }

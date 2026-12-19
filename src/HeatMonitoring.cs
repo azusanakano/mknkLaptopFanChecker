@@ -29,7 +29,6 @@ namespace Mknk.LaptopFanChecker
 
     public sealed class HeatAnomalyDetector
     {
-        internal const int MaxSampleIntervalSeconds = 3;
         private readonly Dictionary<HeatAlertKind, DateTime> _lastAlerts = new Dictionary<HeatAlertKind, DateTime>();
 
         public HeatAlert Check(IList<TelemetrySample> history, SensorSnapshot current, AppSettings settings)
@@ -53,10 +52,8 @@ namespace Mknk.LaptopFanChecker
                     String.Format("{0:0}℃以上が約{1}秒続いています。冷却系と実行中の処理を確認してください。",
                         settings.SustainedAlertC, settings.SustainedSeconds));
 
-            // Check coverage on pairs, so unrelated gaps in the two series cannot establish idle heat.
-            List<TelemetrySample> idle = Window(history, now, settings.IdleHighSeconds);
-            idle.RemoveAll(s => !s.TemperatureC.HasValue || !s.CpuLoadPercent.HasValue);
-            if (HasCoverage(idle, settings.IdleHighSeconds))
+            List<TelemetrySample> idle = PairedWindow(history, now, settings.IdleHighSeconds);
+            if (SensorSnapshot.IsValidCpuLoad(current.CpuLoadPercent) && HasCoverage(idle, settings.IdleHighSeconds))
             {
                 double averageLoad = idle.Average(s => s.CpuLoadPercent.Value);
                 if (averageLoad <= settings.IdleLoadMaximumPercent &&
@@ -70,13 +67,14 @@ namespace Mknk.LaptopFanChecker
             List<TelemetrySample> riseWindow = Window(history, now, settings.RapidRiseSeconds);
             riseWindow.RemoveAll(s => !s.TemperatureC.HasValue);
             if (!HasCoverage(riseWindow, Math.Min(20, settings.RapidRiseSeconds))) return null;
-            TelemetrySample oldest = riseWindow[0];
-            double rise = temperature - oldest.TemperatureC.Value;
+            // The rise may have started after a warmer reading at the edge of the window.
+            TelemetrySample lowest = riseWindow.Aggregate((a, b) => a.TemperatureC <= b.TemperatureC ? a : b);
+            double rise = temperature - lowest.TemperatureC.Value;
             if (rise < settings.RapidRiseDeltaC) return null;
 
             return AlertIfDue(HeatAlertKind.RapidRise, current, settings, temperature >= settings.SustainedAlertC,
                 "異常発熱：急上昇", String.Format("CPU温度が約{0:0}秒で +{1:0.0}℃ 上昇し、{2:0.0}℃です。",
-                    (now - oldest.Timestamp).TotalSeconds, rise, temperature));
+                (now - lowest.Timestamp).TotalSeconds, rise, temperature));
         }
 
         private HeatAlert AlertIfDue(HeatAlertKind kind, SensorSnapshot current, AppSettings settings,
@@ -109,8 +107,22 @@ namespace Mknk.LaptopFanChecker
 
         private static bool HasCoverage(IList<TelemetrySample> values, int requiredSeconds)
         {
-            return values.Count >= Math.Max(3, requiredSeconds / MaxSampleIntervalSeconds) &&
+            return values.Count >= Math.Max(3, requiredSeconds / TelemetrySample.MaxIntervalSeconds) &&
                 (values[values.Count - 1].Timestamp - values[0].Timestamp).TotalSeconds >= requiredSeconds * 0.8;
+        }
+
+        private static List<TelemetrySample> PairedWindow(IList<TelemetrySample> history, DateTime now, int seconds)
+        {
+            // Only idle heat requires load readings. Keep the temperature history for other alerts.
+            var pairs = Window(history, now, seconds);
+            pairs.RemoveAll(s => !s.TemperatureC.HasValue || !SensorSnapshot.IsValidCpuLoad(s.CpuLoadPercent));
+            for (int i = pairs.Count - 1; i > 0; i--)
+            {
+                if ((pairs[i].Timestamp - pairs[i - 1].Timestamp).TotalSeconds <= TelemetrySample.MaxIntervalSeconds) continue;
+                pairs.RemoveRange(0, i);
+                break;
+            }
+            return pairs;
         }
     }
 

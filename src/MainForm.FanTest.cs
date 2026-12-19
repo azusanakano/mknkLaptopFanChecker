@@ -149,8 +149,10 @@ namespace Mknk.LaptopFanChecker
             {
                 if (!_demoMode)
                 {
-                    _stress.Start(_test.LoadPercent, _test.LoadSeconds);
-                    _test.RecordWorkerCount(_stress.WorkerCount);
+                    FanTestSession run = _test;
+                    _stress.Start(run.LoadPercent, run.LoadSeconds,
+                        () => run.IsSamplingCurrent(_testClock.Elapsed.TotalSeconds));
+                    run.RecordWorkerCount(_stress.WorkerCount);
                 }
                 SetResultDisplay(VerdictLevel.Unknown, "CPU負荷中", "動的PL1・CPU消費電力と、温度・ファン回転数の変化を記録しています。", "設定温度へ達すると負荷を即時停止します。");
             }
@@ -167,6 +169,8 @@ namespace Mknk.LaptopFanChecker
 
             if (phase == TestPhase.Complete)
                 _trayIcon.ShowBalloonTip(5000, "CPUファンテスト完了", _evaluation.Verdict, ToToolTipIcon(_evaluation.Level));
+            else if (phase == TestPhase.SamplingInterrupted)
+                _trayIcon.ShowBalloonTip(5000, _evaluation.Verdict, _evaluation.RecommendedAction, ToolTipIcon.Warning);
             else if (phase == TestPhase.SafetyStop)
             {
                 UpdateMetrics(_lastSnapshot);
@@ -201,6 +205,10 @@ namespace Mknk.LaptopFanChecker
             _presetCombo.Enabled = !active;
             _loadCombo.Enabled = !active;
             _safetyCutoff.Enabled = !active;
+            // Startup registration waits for Windows on the same thread as the sensor timer.
+            _startupCheck.Enabled = !active && !_demoMode;
+            _repairSensorButton.Enabled = !active;
+            UpdateMonitorCard();
         }
 
         private void RefreshTestProgress()

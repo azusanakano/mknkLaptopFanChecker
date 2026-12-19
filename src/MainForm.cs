@@ -109,7 +109,7 @@ namespace Mknk.LaptopFanChecker
 
             _timer.Start();
             HeatAlert alert = RefreshSensors();
-            if (!_startupMonitorMode || alert != null) return;
+            if (!_startupMonitorMode || alert != null || !_settings.HeatMonitoringEnabled) return;
 
             bool available = _lastSnapshot != null && _lastSnapshot.HasUsableTemperature;
             _trayIcon.ShowBalloonTip(
@@ -268,7 +268,13 @@ namespace Mknk.LaptopFanChecker
             if (_monitorValue == null)
                 return;
             bool temperatureAvailable = _lastSnapshot != null && _lastSnapshot.HasUsableTemperature;
-            if (_settings.HeatMonitoringEnabled && !temperatureAvailable)
+            if (IsTestActive())
+            {
+                _monitorValue.Text = "検査中";
+                _monitorValue.ForeColor = Accent;
+                _monitorDetail.Text = String.Format("保護停止 {0:0}℃", _test.SafetyCutoffC);
+            }
+            else if (_settings.HeatMonitoringEnabled && !temperatureAvailable)
             {
                 _monitorValue.Text = "監視不可";
                 _monitorValue.ForeColor = Amber;

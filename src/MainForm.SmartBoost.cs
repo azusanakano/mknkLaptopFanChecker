@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,7 +13,7 @@ namespace Mknk.LaptopFanChecker
         private readonly MemoryPressureMonitor _memoryPressureMonitor = new MemoryPressureMonitor();
         private Task<MemoryBoostResult> _boostTask;
         private CancellationTokenSource _boostCancellation;
-        private DateTime _nextMemoryCheckUtc;
+        private readonly Stopwatch _sinceMemoryCheck = new Stopwatch();
         private Label _memoryLabel;
         private Label _memoryPressureLabel;
         private Label _boostStatusLabel;
@@ -92,10 +93,10 @@ namespace Mknk.LaptopFanChecker
         {
             if (_closing || _memoryLabel == null) return;
             FinishCompletedBoost();
-            DateTime nowUtc = DateTime.UtcNow;
-            if (nowUtc < _nextMemoryCheckUtc && !_boostPolicy.HasPendingImmediateRun)
+            if (_sinceMemoryCheck.IsRunning && _sinceMemoryCheck.Elapsed.TotalSeconds < 5 && !_boostPolicy.HasPendingImmediateRun)
                 return;
-            _nextMemoryCheckUtc = nowUtc.AddSeconds(5);
+            _sinceMemoryCheck.Restart();
+            DateTime nowUtc = DateTime.UtcNow;
             bool? lowMemory = RefreshMemoryReadings();
             bool testing = _startingTest || IsTestActive();
             if (_settings.SmartBoostEnabled && testing && !_demoMode)
