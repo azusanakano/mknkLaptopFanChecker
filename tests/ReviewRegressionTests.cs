@@ -145,18 +145,18 @@ internal static class ReviewRegressionTests
 
     private static void CheckPortableSettings(Action<bool, string> assert)
     {
-        string legacy = Path.GetTempFileName();
-        string portable = legacy + ".portable";
+        string portable = Path.GetTempFileName();
         try
         {
-            File.WriteAllText(legacy, "MetricOverlayEnabled=True");
-            assert(!AppSettings.LoadPortable(portable, legacy, true).MetricOverlayEnabled,
-                "a fresh demo must not inherit a hidden window from this PC");
-            assert(AppSettings.LoadPortable(portable, legacy, false).MetricOverlayEnabled, "normal legacy fallback");
             File.WriteAllText(portable, "AbsoluteAlertC=89");
-            assert(AppSettings.LoadPortable(portable, legacy, true).AbsoluteAlertC == 89, "demo respects portable settings");
+            var settings = AppSettings.Load(portable);
+            assert(settings.AbsoluteAlertC == 89 && settings.AutoUpdateEnabled, "updates enabled for existing portable settings");
+            settings.AutoUpdateEnabled = false;
+            settings.Save(portable);
+            assert(!AppSettings.Load(portable).AutoUpdateEnabled, "the update preference travels with the EXE");
+            assert(AppSettings.Load(portable).AbsoluteAlertC == 89, "saving the update preference preserves alert settings");
         }
-        finally { File.Delete(legacy); File.Delete(portable); }
+        finally { File.Delete(portable); }
 
         DateTime now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         var policy = new SmartBoostPolicy(now.AddDays(2));

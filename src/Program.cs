@@ -20,9 +20,8 @@ namespace Mknk.LaptopFanChecker
         [STAThread]
         private static void Main(string[] args)
         {
-            const string hostVariable = "MKNK_FAN_PORTABLE_EXE";
-            AppPaths.Initialize(Environment.GetEnvironmentVariable(hostVariable));
-            Environment.SetEnvironmentVariable(hostVariable, null);
+            // This is a private payload. Only the single-file host may start it.
+            if (!PortableHost.Initialize()) { Environment.ExitCode = 2; return; }
             bool demo = args.Any(a => String.Equals(a, "--demo", StringComparison.OrdinalIgnoreCase));
             bool monitor = args.Any(a => String.Equals(a, "--monitor", StringComparison.OrdinalIgnoreCase));
             if (!demo && !Environment.Is64BitOperatingSystem)
@@ -77,6 +76,7 @@ namespace Mknk.LaptopFanChecker
                     if (reader != null)
                         reader.Dispose();
                 }
+                if (activeForm != null) activeForm.ApplyPendingUpdate();
             }
         }
     }

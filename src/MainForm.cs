@@ -28,7 +28,7 @@ namespace Mknk.LaptopFanChecker
             _reader = reader;
             _startupMonitorMode = startupMonitorMode;
             _demoMode = demoMode;
-            _settings = AppSettings.Load(demoMode);
+            _settings = AppSettings.Load();
 
             Text = AppInfo.ProductName + " " + AppInfo.VersionLabel + (_demoMode ? " [デモ]" : "");
             _applicationIcon = LoadApplicationIcon();
@@ -56,6 +56,7 @@ namespace Mknk.LaptopFanChecker
             menu.Items.Add("画面を開く", null, delegate { ShowFromTray(); });
             menu.Items.Add("最前面表示", null, delegate { ShowMetricOverlay(); });
             menu.Items.Add("CPUファンテスト", null, delegate { ShowFromTray(rememberMode: false); StartTestClicked(this, EventArgs.Empty); });
+            AddUpdateMenu(menu);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("終了", null, delegate { ExitApplication(); });
             NotifyIcon icon = new NotifyIcon
@@ -71,10 +72,15 @@ namespace Mknk.LaptopFanChecker
 
         private void OnShown(object sender, EventArgs e)
         {
+            if (!_demoMode && AppPaths.PortableExecutable != null)
+            {
+                try { PendingUpdate.CleanupPrevious(AppPaths.PortableExecutable, PortableHost.InitialHash); }
+                catch (Exception) { /* A locked backup must never prevent monitoring. */ }
+            }
             bool startupEnabled = !_demoMode && StartupTaskManager.IsEnabled();
             string startupRepairError = null;
             if (startupEnabled && !_startupMonitorMode)
-                startupRepairError = StartupTaskManager.RepairIfEnabled(Application.ExecutablePath);
+                startupRepairError = StartupTaskManager.Enable();
 
             SetStartupChecked(startupEnabled && startupRepairError == null);
             _startupCheck.Enabled = !_demoMode;
@@ -125,6 +131,7 @@ namespace Mknk.LaptopFanChecker
         private void TimerTick(object sender, EventArgs e)
         {
             RefreshSensors();
+            UpdateTick();
         }
 
         private HeatAlert RefreshSensors()
@@ -260,7 +267,7 @@ namespace Mknk.LaptopFanChecker
             }
             _startupCheck.Enabled = false;
             string error = _startupCheck.Checked
-                ? StartupTaskManager.Enable(Application.ExecutablePath)
+                ? StartupTaskManager.Enable()
                 : StartupTaskManager.Disable();
             _startupCheck.Enabled = true;
             if (error != null)
@@ -478,6 +485,7 @@ namespace Mknk.LaptopFanChecker
                 return;
             }
             _closing = true;
+            StopUpdateCheck(e.CloseReason);
             _timer.Stop();
             _timer.Dispose();
             _stress.Dispose();

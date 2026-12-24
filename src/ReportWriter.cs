@@ -85,19 +85,8 @@ namespace Mknk.LaptopFanChecker
         public static string ResolveReportDirectory()
         {
             string portable = Path.Combine(AppPaths.ApplicationDirectory, "Reports");
-            try
-            {
-                Directory.CreateDirectory(portable);
-                string probe = Path.Combine(portable, Path.GetRandomFileName());
-                using (new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose))
-                    return portable;
-            }
-            catch
-            {
-                string fallback = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "mknkLaptopFanChecker", "Reports");
-                Directory.CreateDirectory(fallback);
-                return fallback;
-            }
+            Directory.CreateDirectory(portable);
+            return portable;
         }
 
         private static StreamWriter CreateReportFile(string path)

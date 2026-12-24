@@ -6,8 +6,8 @@ IssueやPull Requestでは、Windows 10/11の版、PC機種、CPU、再現手順
 
 変更時は次を確認してください。
 
-1. `Build-Windows.ps1` で検査GUIをビルドできること
-2. `native-launcher-source/Build-NativeLauncher.ps1` でx64ランチャーをビルドできること
+1. `Build-Windows.ps1` で内蔵GUIとx64ランチャーを一括ビルドできること
+2. 単体EXEだけを配布し、`build/gui` の中間生成物をGitに追加しないこと
 3. `dotnet run --project tests/EvaluatorTests.csproj -c Release` が成功すること
 4. ランチャーが `libc++.dll` と `libunwind.dll` に依存しないこと
 5. 92℃の保護停止、監視専用起動、ゆりちゃんアイコンを損なわないこと

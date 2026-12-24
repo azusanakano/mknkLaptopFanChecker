@@ -11,12 +11,12 @@ $outputRoot = [System.IO.Path]::GetFullPath((Join-Path $projectRoot $OutputDirec
 if (-not (Test-Path (Join-Path $projectRoot 'mknkLaptopFanChecker.exe'))) {
     throw 'Native launcher is missing. Build it before packaging.'
 }
-if (-not (Test-Path (Join-Path $projectRoot 'runtime\mknkLaptopFanChecker.exe'))) {
+if (-not (Test-Path (Join-Path $projectRoot 'build\gui\mknkLaptopFanChecker.exe'))) {
     throw 'Managed application is missing. Run Build-Windows.ps1 before packaging.'
 }
 
 $launcherVersion = (Get-Item -LiteralPath (Join-Path $projectRoot 'mknkLaptopFanChecker.exe')).VersionInfo.ProductVersion
-$guiVersion = (Get-Item -LiteralPath (Join-Path $projectRoot 'runtime\mknkLaptopFanChecker.exe')).VersionInfo.ProductVersion
+$guiVersion = (Get-Item -LiteralPath (Join-Path $projectRoot 'build\gui\mknkLaptopFanChecker.exe')).VersionInfo.ProductVersion
 if (-not $Version) { $Version = $guiVersion }
 if ($Version -notmatch '^\d+\.\d+\.\d+$' -or $Version -ne $guiVersion -or $Version -ne $launcherVersion) {
     throw 'The package, launcher and GUI must have the same product version. Rebuild both executables.'

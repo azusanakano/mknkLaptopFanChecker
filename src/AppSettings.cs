@@ -23,6 +23,7 @@ namespace Mknk.LaptopFanChecker
         public bool MetricOverlayEnabled { get; set; }
         public Point? MetricOverlayLocation { get; set; }
         public bool SmartBoostEnabled { get; set; }
+        public bool AutoUpdateEnabled { get; set; }
         public DateTime? LastSmartBoostAttemptUtc { get; set; }
 
         public AppSettings()
@@ -38,24 +39,13 @@ namespace Mknk.LaptopFanChecker
             RapidRiseMinimumC = 75.0;
             RepeatSuppressionMinutes = 10;
             HeatMonitoringEnabled = true;
+            AutoUpdateEnabled = true;
             ShowWindowOnCriticalAlert = true;
-        }
-
-        private static string LegacySettingsDirectory
-        {
-            get
-            {
-                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "mknkLaptopFanChecker");
-            }
         }
 
         public static string SettingsDirectory
         {
-            get
-            {
-                return AppPaths.PortableExecutable == null ? LegacySettingsDirectory
-                    : Path.Combine(AppPaths.ApplicationDirectory, "mknkLaptopFanChecker-data");
-            }
+            get { return Path.Combine(AppPaths.ApplicationDirectory, "mknkLaptopFanChecker-data"); }
         }
 
         public static string SettingsPath
@@ -63,18 +53,7 @@ namespace Mknk.LaptopFanChecker
             get { return Path.Combine(SettingsDirectory, "settings.ini"); }
         }
 
-        public static AppSettings Load() { return Load(false); }
-
-        internal static AppSettings Load(bool demo)
-        {
-            return AppPaths.PortableExecutable == null ? Load(SettingsPath) :
-                LoadPortable(SettingsPath, Path.Combine(LegacySettingsDirectory, "settings.ini"), demo);
-        }
-
-        internal static AppSettings LoadPortable(string path, string legacyPath, bool demo)
-        {
-            return Load(demo || File.Exists(path) ? path : legacyPath);
-        }
+        public static AppSettings Load() { return Load(SettingsPath); }
 
         internal static AppSettings Load(string path)
         {
@@ -154,6 +133,7 @@ namespace Mknk.LaptopFanChecker
                 Append(builder, "MetricOverlayLocation", String.Format(CultureInfo.InvariantCulture, "{0},{1}", location.X, location.Y));
             }
             Append(builder, "SmartBoostEnabled", SmartBoostEnabled);
+            Append(builder, "AutoUpdateEnabled", AutoUpdateEnabled);
             if (LastSmartBoostAttemptUtc.HasValue)
                 Append(builder, "LastSmartBoostAttemptUtc", LastSmartBoostAttemptUtc.Value.ToString("o", CultureInfo.InvariantCulture));
             return builder.ToString();
@@ -199,6 +179,9 @@ namespace Mknk.LaptopFanChecker
                         Int32.TryParse(coordinates[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out x) &&
                         Int32.TryParse(coordinates[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out y))
                         MetricOverlayLocation = new Point(x, y);
+                    break;
+                case "AutoUpdateEnabled":
+                    if (Boolean.TryParse(value, out flag)) AutoUpdateEnabled = flag;
                     break;
                 case "SmartBoostEnabled":
                     if (Boolean.TryParse(value, out flag)) SmartBoostEnabled = flag;

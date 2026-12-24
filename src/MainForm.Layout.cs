@@ -219,7 +219,8 @@ namespace Mknk.LaptopFanChecker
             return table;
         }
 
-        private static Panel BuildMetricCard(string caption, out Label value, out Label detail, Color color)
+        private static Panel BuildMetricCard(string caption, out Label value, out Label detail, Color color,
+            Button headerButton = null)
         {
             Panel card = new Panel
             {
@@ -255,7 +256,20 @@ namespace Mknk.LaptopFanChecker
             };
             card.Controls.Add(detail);
             card.Controls.Add(value);
-            card.Controls.Add(captionLabel);
+            if (headerButton == null)
+                card.Controls.Add(captionLabel);
+            else
+            {
+                // Borrow six pixels from the top padding to keep all four readings aligned.
+                card.Padding = new Padding(14, 4, 12, 8);
+                var header = new Panel { Dock = DockStyle.Top, Height = 26 };
+                captionLabel.Dock = DockStyle.Fill;
+                captionLabel.Padding = new Padding(0, 6, 0, 0);
+                headerButton.Dock = DockStyle.Right;
+                header.Controls.Add(captionLabel);
+                header.Controls.Add(headerButton);
+                card.Controls.Add(header);
+            }
             return card;
         }
 
@@ -455,7 +469,7 @@ namespace Mknk.LaptopFanChecker
             return new Label { Text = text, Left = left, Top = top, Width = 94, Height = 24, ForeColor = TextSecondary, Font = new Font("Yu Gothic UI", 9F) };
         }
 
-        private Button NewButton(string text, int left, int top, int width, Color back, Color fore)
+        private static Button NewButton(string text, int left, int top, int width, Color back, Color fore)
         {
             return new Button
             {

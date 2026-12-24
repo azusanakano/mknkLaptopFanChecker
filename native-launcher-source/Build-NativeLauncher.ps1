@@ -4,7 +4,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 $sourceRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-$output = [System.IO.Path]::GetFullPath((Join-Path $sourceRoot $OutputDirectory))
+$output = if ([IO.Path]::IsPathRooted($OutputDirectory)) { [IO.Path]::GetFullPath($OutputDirectory) }
+          else { [IO.Path]::GetFullPath((Join-Path $sourceRoot $OutputDirectory)) }
 New-Item -ItemType Directory -Force -Path $output | Out-Null
 
 $compiler = Get-Command cl.exe -ErrorAction SilentlyContinue

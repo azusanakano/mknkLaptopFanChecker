@@ -43,8 +43,7 @@ internal static class EvaluatorTests
             SettingsReplacement();
             InvalidAlertSettingsAreIsolated();
             MissingFanBaselineIsNotZero();
-            StartupRunCommandUsesNativeLauncher();
-            StartupTaskUsesElevatedManagedMonitor();
+            StartupTaskUsesPortableMonitor();
             PortablePathsFollowTheLauncher();
             MissingTemperatureDriverDiagnostics();
             ReportUsesLastReading();
@@ -687,35 +686,13 @@ internal static class EvaluatorTests
         return data;
     }
 
-    private static void StartupRunCommandUsesNativeLauncher()
+    private static void StartupTaskUsesPortableMonitor()
     {
-        string root = Path.Combine(Path.GetTempPath(), "ネコシステム & PC " + Guid.NewGuid().ToString("N"));
-        string runtime = Path.Combine(root, "runtime");
-        string nativeLauncher = Path.Combine(root, "mknkLaptopFanChecker.exe");
-        string managedExecutable = Path.Combine(runtime, "mknkLaptopFanChecker.exe");
-        try
-        {
-            Directory.CreateDirectory(runtime);
-            File.WriteAllText(managedExecutable, String.Empty);
-            Assert(!File.Exists(StartupTaskManager.ResolveStartupExecutablePath(managedExecutable)),
-                "missing native launcher cannot fall back to the GUI for --start-monitor-task");
-            File.WriteAllText(nativeLauncher, String.Empty);
-            string resolved = StartupTaskManager.ResolveStartupExecutablePath(managedExecutable);
-            string command = StartupTaskManager.BuildRunCommand(resolved);
-            Assert(resolved == nativeLauncher &&
-                command == "\"" + nativeLauncher + "\" --start-monitor-task" &&
-                command.Contains("ネコシステム & PC"), "startup Run command");
-        }
-        finally
-        {
-            try { Directory.Delete(root, true); }
-            catch { }
-        }
-    }
-
-    private static void StartupTaskUsesElevatedManagedMonitor()
-    {
-        string executable = Path.Combine(Path.GetTempPath(), "ネコシステム & PC", "runtime", "mknkLaptopFanChecker.exe");
+        string executable = Path.Combine(Path.GetTempPath(), "ネコシステム & PC", "mknkLaptopFanChecker.exe");
+        Assert(StartupTaskManager.BuildRunCommand(executable) == "\"" + executable + "\" --start-monitor-task",
+            "startup uses the portable launcher");
+        Assert(AppPaths.PortableExecutable == null && StartupTaskManager.Enable() != null,
+            "startup cannot register without a portable host");
         string xml = StartupTaskManager.BuildTaskXml(executable, "S-1-5-21-3939");
         Assert(xml.Contains("HighestAvailable") &&
             xml.Contains("--monitor") &&
@@ -730,14 +707,13 @@ internal static class EvaluatorTests
         // Even a folder literally named "runtime" can contain a renamed, standalone EXE.
         string folder = Path.Combine(root, "runtime");
         string portable = Path.Combine(folder, "ファン 検査.exe");
-        string gui = Path.Combine(root, "temporary", "mknkLaptopFanChecker.exe");
         string originalSettings = AppSettings.SettingsPath;
         try
         {
             Directory.CreateDirectory(folder);
             File.WriteAllText(portable, String.Empty);
             AppPaths.Initialize(portable);
-            string target = StartupTaskManager.ResolveStartupExecutablePath(gui);
+            string target = AppPaths.PortableExecutable;
             Assert(target == portable && StartupTaskManager.BuildRunCommand(target) ==
                 "\"" + portable + "\" --start-monitor-task", "portable watchdog uses the outer EXE");
             string xml = StartupTaskManager.BuildTaskXml(target, "S-1-5-21-3939");
@@ -757,7 +733,7 @@ internal static class EvaluatorTests
             AppPaths.Initialize(null);
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
-        Assert(AppSettings.SettingsPath == originalSettings, "development GUI retains its previous settings path");
+        Assert(AppSettings.SettingsPath == originalSettings, "test path restored");
     }
 
     private static void MissingTemperatureDriverDiagnostics()

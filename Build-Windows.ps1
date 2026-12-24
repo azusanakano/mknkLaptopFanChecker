@@ -1,13 +1,15 @@
 param(
     [switch]$Run,
     [switch]$Demo,
-    [string]$OutputDirectory = 'runtime'
+    [string]$OutputDirectory = '.'
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $runtimeDir = Join-Path $projectRoot 'runtime'
-$outputDir = [System.IO.Path]::GetFullPath((Join-Path $projectRoot $OutputDirectory))
+$outputDir = Join-Path $projectRoot 'build\gui'
+$portableDir = [System.IO.Path]::GetFullPath((Join-Path $projectRoot $OutputDirectory))
+if ($portableDir.TrimEnd('\') -in $outputDir, $runtimeDir) { throw 'Choose a directory outside the GUI and dependency folders.' }
 $outputPath = Join-Path $outputDir 'mknkLaptopFanChecker.exe'
 $manifestPath = Join-Path $projectRoot 'app.manifest'
 $iconPath = Join-Path $projectRoot 'app.ico'
@@ -45,6 +47,8 @@ $arguments = @(
     '/reference:System.Core.dll',
     '/reference:System.Drawing.dll',
     '/reference:System.Management.dll',
+    '/reference:System.Net.Http.dll',
+    '/reference:System.Runtime.Serialization.dll',
     '/reference:System.Xml.dll',
     '/reference:System.Windows.Forms.dll',
     "/reference:$libraryPath"
@@ -62,15 +66,17 @@ New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 if ($LASTEXITCODE -ne 0) {
     throw "Build failed with exit code $LASTEXITCODE"
 }
-Copy-Item $configPath ($outputPath + '.config') -Force
-if ($outputDir -ne $runtimeDir) {
-    . (Join-Path $projectRoot 'native-launcher-source/PortableFiles.ps1')
-    foreach ($file in Get-PortableFiles) {
-        if (!$file.Runtime -or $file.Path -in 'runtime/mknkLaptopFanChecker.exe', 'runtime/mknkLaptopFanChecker.exe.config') { continue }
-        Copy-Item -LiteralPath (Join-Path $projectRoot $file.Path) -Destination $outputDir -Force
-    }
+Copy-Item -LiteralPath $configPath -Destination ($outputPath + '.config') -Force
+if (!(Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+    $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if (!$vs) { throw 'Visual Studio C++ x64 build tools are required.' }
+    Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+    Enter-VsDevShell -VsInstallPath $vs -DevCmdArguments '-arch=x64 -host_arch=x64 -no_logo' -SkipAutomaticLocation
 }
-Write-Host "Built: $outputPath"
+& (Join-Path $projectRoot 'native-launcher-source\Build-NativeLauncher.ps1') -OutputDirectory $portableDir
+$outputPath = Join-Path $portableDir 'mknkLaptopFanChecker.exe'
+Write-Host "Built portable EXE: $outputPath"
 
 if ($Run) {
     if ($Demo) { Start-Process -FilePath $outputPath -ArgumentList '--demo' }

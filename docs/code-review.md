@@ -96,7 +96,6 @@ for ($n = $first; $n -le $last; $n++) { '{0,5}  {1}' -f $n, $lines[$n - 1] }
 ```powershell
 $ErrorActionPreference = 'Stop'
 ./Build-Windows.ps1
-./native-launcher-source/Build-NativeLauncher.ps1 -OutputDirectory ..
 $imports = dumpbin.exe /dependents ./mknkLaptopFanChecker.exe | Out-String
 if ($LASTEXITCODE -ne 0 -or $imports -match 'libc\+\+\.dll|libunwind\.dll') { throw 'DLL依存を確認' }
 ./tests/Run-Tests.ps1
@@ -120,7 +119,7 @@ if ($LASTEXITCODE -ne 0 -or $imports -match 'libc\+\+\.dll|libunwind\.dll') { th
 
 ```powershell
 ./Package-Release.ps1
-$version = (Get-Item -LiteralPath './runtime/mknkLaptopFanChecker.exe').VersionInfo.ProductVersion
+$version = (Get-Item -LiteralPath './mknkLaptopFanChecker.exe').VersionInfo.ProductVersion
 $zip = "./artifacts/NekoSystem-PCFanChecker-$version-win64.zip"
 ./tests/Run-VersionTests.ps1 -BaseCommit $base -PackagePath $zip
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw) -split '\s+')[0]

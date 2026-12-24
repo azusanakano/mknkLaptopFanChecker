@@ -25,7 +25,7 @@ if ($BaseCommit -and $BaseCommit -notmatch '^0+$') {
     }
 }
 
-foreach ($file in 'mknkLaptopFanChecker.exe', 'runtime\mknkLaptopFanChecker.exe') {
+foreach ($file in 'mknkLaptopFanChecker.exe', 'build\gui\mknkLaptopFanChecker.exe') {
     $info = (Get-Item -LiteralPath (Join-Path $root $file)).VersionInfo
     $number = $info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart -join '.'
     if ($info.ProductVersion -ne $version -or $number -ne "$version.0") { throw "Version mismatch in $file" }

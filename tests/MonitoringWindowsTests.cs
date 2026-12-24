@@ -91,6 +91,27 @@ internal static class MonitoringWindowsTests
         }
     }
 
+    private static void CheckOverlayExit(MainForm form, AppSettings settings)
+    {
+        // Keep the saved state unchanged so this test never writes the user's settings.
+        settings.MetricOverlayEnabled = true;
+        settings.MetricOverlayLocation = Screen.PrimaryScreen.WorkingArea.Location;
+        typeof(MainForm).GetMethod("ShowMetricOverlay", Private).Invoke(form, null);
+        var overlay = Field<Form>(form, "_metricOverlay");
+        var exit = overlay.Controls.Find("overlayExitButton", true).OfType<Button>().SingleOrDefault();
+        Check(exit != null && exit.Visible && exit.Enabled && exit.Text == "終了", "overlay has an exit button");
+        if (exit == null) return;
+
+        Check(overlay.TopMost && !form.Visible && exit.Parent.ClientRectangle.Contains(exit.Bounds) &&
+            !exit.Parent.Controls.OfType<Label>().Any(label => label.Bounds.IntersectsWith(exit.Bounds)),
+            "exit is inside the overlay and clear of the fan caption");
+        var tray = Field<NotifyIcon>(form, "_trayIcon");
+        exit.PerformClick();
+        Check(form.IsDisposed && overlay.IsDisposed && !tray.Visible && Field<bool>(form, "_allowExit"),
+            "overlay exit shuts down the main form and tray instead of restoring the main window");
+        Check(settings.MetricOverlayEnabled, "exit preserves the overlay for next launch");
+    }
+
     private static void CheckHeader(MainForm form, string version)
     {
         Control label = form.Controls.Find("appVersionLabel", true).Single();
@@ -330,10 +351,11 @@ internal static class MonitoringWindowsTests
                 CheckTestReports(form, reader);
                 CheckTray(form, settings);
                 CheckOverlayControls();
-                if (failures == 0) Console.WriteLine("PASS: " + version + " title, header, tray, overlay, graph gaps, reload alerts, partial CPU coverage and saved reports");
+                CheckOverlayExit(form, settings);
+                if (failures == 0) Console.WriteLine("PASS: " + version + " title, header, tray, overlay exit, graph gaps, reload alerts, partial CPU coverage and saved reports");
                 return failures == 0 ? 0 : 1;
             }
-            finally { typeof(MainForm).GetMethod("ExitApplication", Private).Invoke(form, null); }
+            finally { if (!form.IsDisposed) typeof(MainForm).GetMethod("ExitApplication", Private).Invoke(form, null); }
         }
     }
 }

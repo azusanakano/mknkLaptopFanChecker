@@ -6,7 +6,7 @@ namespace Mknk.LaptopFanChecker
     internal static class AppPaths
     {
         // The native host owns the temporary directory. Never store user data or
-        // register a logon task there. A directly run development GUI has no host.
+        // register a logon task there. Only the test harness runs without the host.
         public static string PortableExecutable { get; private set; }
 
         public static void Initialize(string launcher)

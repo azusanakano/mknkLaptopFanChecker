@@ -4,6 +4,10 @@
 
 原則として最新リリースのみをサポートします。
 
+## 更新の信頼範囲
+
+更新元は `azusanakano/mknkLaptopFanChecker` のGitHub Releasesです。HTTPSで取得した正式版のメタデータとEXEのSHA-256を照合します。ダウンロードはGitHub APIのアセットIDから開始し、許可したHTTPSの配布先に限って転送を受け付けます。公開元の管理権限とGitHubを信頼する仕組みです。独立したコード署名による発行元の検証は行っていません。複数人が書き込める場所で管理者権限のEXEを運用することは避けてください。
+
 ## 脆弱性の報告
 
 公開Issueへ機密情報、PC固有情報、ログ全文を投稿しないでください。リポジトリ管理者がGitHub Security Advisoriesの非公開報告を有効にしたうえで、GitHubの「Report a vulnerability」から報告してください。

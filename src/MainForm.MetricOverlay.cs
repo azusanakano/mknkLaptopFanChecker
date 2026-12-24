@@ -20,6 +20,7 @@ namespace Mknk.LaptopFanChecker
             Screen screen = savedLocation.HasValue ? Screen.FromPoint(savedLocation.Value) :
                 Visible ? Screen.FromControl(this) : Screen.FromPoint(Cursor.Position);
             _metricOverlay = new MetricOverlayForm(Font, screen.WorkingArea, savedLocation);
+            _metricOverlay.ExitButton.Click += delegate { ExitApplication(); };
             _metricOverlay.Cards.UpdateValues(_lastSnapshot, _settings);
             _metricOverlay.FormClosed += OnMetricOverlayClosed;
             _metricOverlay.MouseUp += delegate(object sender, MouseEventArgs e)
@@ -87,7 +88,7 @@ namespace Mknk.LaptopFanChecker
             private readonly Label _fanValue;
             private readonly Label _fanDetail;
 
-            public CpuMetricCards(TableLayoutPanel table, bool showPower = false)
+            public CpuMetricCards(TableLayoutPanel table, bool showPower = false, Button exitButton = null)
             {
                 table.Controls.Add(BuildMetricCard("CPU 温度", out _tempValue, out _tempDetail, Accent), 0, 0);
                 Label loadDetail;
@@ -95,7 +96,8 @@ namespace Mknk.LaptopFanChecker
                 if (showPower) _powerDetail = loadDetail;
                 else loadDetail.Text = "リアルタイム";
                 table.Controls.Add(BuildMetricCard("CPU 実働速度", out _clockValue, out _clockDetail, Color.FromArgb(110, 220, 160)), 2, 0);
-                table.Controls.Add(BuildMetricCard("CPU ファン", out _fanValue, out _fanDetail, Color.FromArgb(217, 111, 255)), 3, 0);
+                table.Controls.Add(BuildMetricCard("CPU ファン", out _fanValue, out _fanDetail,
+                    Color.FromArgb(217, 111, 255), exitButton), 3, 0);
             }
 
             public void UpdateValues(SensorSnapshot snapshot, AppSettings settings)
@@ -128,6 +130,7 @@ namespace Mknk.LaptopFanChecker
             private Point _dragOffset;
 
             public CpuMetricCards Cards { get; private set; }
+            public Button ExitButton { get; private set; }
 
             public MetricOverlayForm(Font font, Rectangle workArea, Point? savedLocation)
             {
@@ -148,13 +151,14 @@ namespace Mknk.LaptopFanChecker
 
                 TableLayoutPanel table = NewMetricCardTable(4);
                 table.BackColor = BackColor;
-                Cards = new CpuMetricCards(table, showPower: true);
+                ExitButton = NewButton("終了", 0, 0, 54, Color.FromArgb(139, 49, 63), Color.White);
+                ExitButton.Name = "overlayExitButton";
+                ExitButton.AccessibleName = "アプリを終了";
+                ExitButton.FlatAppearance.BorderSize = 0;
+                ExitButton.FlatAppearance.MouseOverBackColor = Color.FromArgb(184, 55, 75);
+                Cards = new CpuMetricCards(table, showPower: true, exitButton: ExitButton);
                 foreach (Control card in table.Controls)
-                {
                     EnableCardInteraction(card);
-                    foreach (Control label in card.Controls)
-                        EnableCardInteraction(label);
-                }
                 Controls.Add(table);
 
                 Load += delegate
@@ -169,6 +173,8 @@ namespace Mknk.LaptopFanChecker
 
             private void EnableCardInteraction(Control control)
             {
+                if (control is Button) return;
+                foreach (Control child in control.Controls) EnableCardInteraction(child);
                 control.MouseDown += delegate(object sender, MouseEventArgs e)
                 {
                     if (e.Button == MouseButtons.Left)

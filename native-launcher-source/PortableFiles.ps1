@@ -3,20 +3,21 @@ function Get-PortableFiles {
     $paths = @{}
     foreach ($line in Get-Content -LiteralPath (Join-Path $PSScriptRoot 'portable-files.inc')) {
         if ($line -match '^\s*(//.*)?$') { continue }
-        if ($line -cnotmatch '^(RUNTIME|DOCUMENT)_FILE\(([1-9][0-9]{0,4}), "\.\./((?:runtime/|licenses/)?[\w-][\w.-]*)"\)$') {
+        if ($line -cnotmatch '^(GUI|RUNTIME|DOCUMENT)_FILE\(([1-9][0-9]{0,4}), "\.\./((?:build/gui/|runtime/|licenses/)?[\w-][\w.-]*)"\)$') {
             throw "Invalid portable file declaration: $line"
         }
         $id = [int]$Matches[2]
         $path = $Matches[3]
-        $runtime = $Matches[1] -eq 'RUNTIME'
-        if ($id -gt 65535 -or $runtime -ne $path.StartsWith('runtime/') -or $path.EndsWith('.')) {
+        $kind = $Matches[1]
+        if ($id -gt 65535 -or ($kind -eq 'RUNTIME') -ne $path.StartsWith('runtime/') -or
+            ($kind -eq 'GUI') -ne $path.StartsWith('build/gui/') -or $path.EndsWith('.')) {
             throw "Invalid portable resource: $line"
         }
         $ids.Add($id, $path)
         $paths.Add($path, $id)
-        [pscustomobject]@{ Id = $id; Path = $path; Runtime = $runtime }
+        [pscustomobject]@{ Id = $id; Path = $path; Runtime = $kind -ne 'DOCUMENT' }
     }
-    if (!$paths.ContainsKey('runtime/mknkLaptopFanChecker.exe') -or !$paths.ContainsKey('README.md')) {
+    if (!$paths.ContainsKey('build/gui/mknkLaptopFanChecker.exe') -or !$paths.ContainsKey('README.md')) {
         throw 'Incomplete portable file list.'
     }
 }

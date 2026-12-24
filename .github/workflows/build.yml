@@ -32,13 +32,9 @@ jobs:
         with:
           arch: x64
 
-      - name: Build Windows Forms application
+      - name: Build portable Windows executable
         shell: pwsh
         run: ./Build-Windows.ps1
-
-      - name: Build native launcher
-        shell: pwsh
-        run: ./native-launcher-source/Build-NativeLauncher.ps1 -OutputDirectory ..
 
       - name: Run evaluator tests
         shell: pwsh

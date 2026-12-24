@@ -90,11 +90,13 @@ consteval const wchar_t* RelativeName(const wchar_t* path, std::wstring_view pre
     return path + prefix.size();
 }
 
+#define GUI_FILE(id, file) {id, RelativeName(L##file, L"../build/gui/"), false},
 #define RUNTIME_FILE(id, file) {id, RelativeName(L##file, L"../runtime/"), false},
 #define DOCUMENT_FILE(id, file) {id, RelativeName(L##file, L"../"), true},
 constexpr BundledFile files[] = {
 #include "portable-files.inc"
 };
+#undef GUI_FILE
 #undef RUNTIME_FILE
 #undef DOCUMENT_FILE
 

@@ -1,4 +1,4 @@
-param([string]$ApplicationPath = (Join-Path $PSScriptRoot '..\runtime\mknkLaptopFanChecker.exe'))
+param([string]$ApplicationPath = (Join-Path $PSScriptRoot '..\build\gui\mknkLaptopFanChecker.exe'))
 
 $ErrorActionPreference = 'Stop'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'

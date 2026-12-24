@@ -22,15 +22,12 @@ namespace Mknk.LaptopFanChecker
             return HasRunEntry() || HasScheduledTask();
         }
 
-        public static string Enable(string executablePath)
+        public static string Enable()
         {
-            if (String.IsNullOrWhiteSpace(executablePath) || !File.Exists(executablePath))
-                return "実行ファイルが見つかりません。";
-
             string taskXmlPath = null;
             try
             {
-                string startupExecutable = ResolveStartupExecutablePath(executablePath);
+                string startupExecutable = AppPaths.PortableExecutable;
                 if (!File.Exists(startupExecutable))
                     return "自動起動に使う実行ファイルが見つかりません。起動したEXEの保存場所を確認してください。";
 
@@ -77,30 +74,6 @@ namespace Mknk.LaptopFanChecker
                     catch { }
                 }
             }
-        }
-
-        public static string RepairIfEnabled(string executablePath)
-        {
-            return IsEnabled() ? Enable(executablePath) : null;
-        }
-
-        public static string ResolveStartupExecutablePath(string executablePath)
-        {
-            if (AppPaths.PortableExecutable != null)
-                return AppPaths.PortableExecutable;
-            if (String.IsNullOrWhiteSpace(executablePath))
-                throw new ArgumentException("実行ファイルのパスが必要です。", "executablePath");
-
-            string fullPath = Path.GetFullPath(executablePath);
-            string directory = Path.GetDirectoryName(fullPath);
-            if (!String.IsNullOrWhiteSpace(directory) &&
-                String.Equals(Path.GetFileName(directory), "runtime", StringComparison.OrdinalIgnoreCase))
-            {
-                DirectoryInfo parent = Directory.GetParent(directory);
-                // Only the native launcher understands --start-monitor-task.
-                return parent == null ? null : Path.Combine(parent.FullName, "mknkLaptopFanChecker.exe");
-            }
-            return fullPath;
         }
 
         public static string BuildRunCommand(string executablePath)

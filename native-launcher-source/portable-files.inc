@@ -1,7 +1,7 @@
 // Shared by the resource compiler and the launcher. Only these files travel
 // with the application. Do not include local settings, logs or reports.
-RUNTIME_FILE(201, "../runtime/mknkLaptopFanChecker.exe")
-RUNTIME_FILE(202, "../runtime/mknkLaptopFanChecker.exe.config")
+GUI_FILE(201, "../build/gui/mknkLaptopFanChecker.exe")
+GUI_FILE(202, "../build/gui/mknkLaptopFanChecker.exe.config")
 RUNTIME_FILE(203, "../runtime/IntelMCHBAR.bin")
 RUNTIME_FILE(204, "../runtime/PawnIO_setup.exe")
 RUNTIME_FILE(205, "../runtime/Aga.Controls.dll")

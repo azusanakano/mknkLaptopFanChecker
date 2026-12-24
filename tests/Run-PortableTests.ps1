@@ -32,6 +32,13 @@ New-Item -ItemType Directory -Path $folder | Out-Null
 $launcher = $gui = $export = $null
 try {
     Copy-Item -LiteralPath $ApplicationPath -Destination $app
+    $direct = [Diagnostics.ProcessStartInfo]::new((Join-Path $root 'build\gui\mknkLaptopFanChecker.exe'), '--demo')
+    $direct.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+    $direct.UseShellExecute = $false
+    $direct.Environment['MKNK_FAN_PORTABLE_EXE'] = $app
+    $payload = [Diagnostics.Process]::Start($direct)
+    if (!$payload.WaitForExit(5000)) { $payload.Kill(); throw 'Private GUI ran independently.' }
+    if ($payload.ExitCode -ne 2) { throw 'Unexpected result from direct GUI startup.' }
     $launcher = Start-PortableTest '--demo'
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
     do {
@@ -45,10 +52,14 @@ try {
 
     $runtime = Split-Path -Parent $gui.Path
     if ((Split-Path -Leaf $runtime) -notlike 'mknkFan-*') { throw 'Unexpected GUI directory.' }
-    $source = Join-Path $root 'runtime'
-    $names = @('mknkLaptopFanChecker.exe', 'mknkLaptopFanChecker.exe.config', 'IntelMCHBAR.bin', 'PawnIO_setup.exe')
-    $names += (Get-ChildItem -LiteralPath $source -Filter '*.dll' -File).Name
-    Assert-ExtractedFiles $runtime $source $names
+    . (Join-Path $root 'native-launcher-source/PortableFiles.ps1')
+    $names = @(Get-PortableFiles | Where-Object Runtime)
+    if (@(Get-ChildItem -LiteralPath $runtime -Recurse -File -Force).Count -ne $names.Count) { throw 'Unexpected runtime files' }
+    foreach ($file in $names) {
+        $name = Split-Path -Leaf $file.Path
+        if ((Get-FileHash -LiteralPath (Join-Path $runtime $name)).Hash -ne
+            (Get-FileHash -LiteralPath (Join-Path $root $file.Path)).Hash) { throw "Incorrect file: $name" }
+    }
 
     # Simulate a GUI crash. The native host must still remove its own temporary files.
     $gui.Kill()
