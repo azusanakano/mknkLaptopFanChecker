@@ -15,7 +15,8 @@ namespace Mknk.LaptopFanChecker
         SafetyStop,
         SensorLost,
         SensorChanged,
-        SamplingInterrupted
+        SamplingInterrupted,
+        TemperatureIncomplete
     }
 
     public enum VerdictLevel
@@ -85,7 +86,7 @@ namespace Mknk.LaptopFanChecker
         {
             get
             {
-                if (!CpuBaseSpeedMHz.HasValue || CpuBaseSpeedMHz.Value <= 0.0)
+                if (!(CpuBaseSpeedMHz > 0 && CpuBaseSpeedMHz < Double.PositiveInfinity))
                     return "取得不可";
                 if (CpuBaseSpeedMHz.Value >= 1000.0)
                     return (CpuBaseSpeedMHz.Value / 1000.0).ToString("0.00", CultureInfo.InvariantCulture) + " GHz";
@@ -128,6 +129,7 @@ namespace Mknk.LaptopFanChecker
         public string SensorSource { get; set; }
         public string Error { get; set; }
         public bool LowLevelDriverInstalled { get; set; }
+        internal bool LowLevelDriverOutdated { get; set; }
         public bool LowLevelDriverLoaded { get; set; }
         public bool ProcessElevated { get; set; }
         public string LowLevelDriverVersion { get; set; }
@@ -149,6 +151,13 @@ namespace Mknk.LaptopFanChecker
             get { return TemperatureC > 0 && TemperatureC < Double.PositiveInfinity; }
         }
 
+        // A partial maximum is useful for alerts, but cannot protect a load test.
+        internal string PartialTemperatureSource { get; set; }
+        internal bool HasCompleteTemperature
+        {
+            get { return HasUsableTemperature && PartialTemperatureSource == null; }
+        }
+
         internal static bool IsValidCpuLoad(double? percent)
         {
             return percent >= 0 && percent <= 100.5;
@@ -163,7 +172,8 @@ namespace Mknk.LaptopFanChecker
                 Phase = phase,
                 TemperatureC = HasUsableTemperature ? this.TemperatureC : null,
                 TemperatureIsCpuDirect = this.TemperatureIsCpuDirect,
-                CpuLoadPercent = this.CpuLoadPercent,
+                PartialTemperatureSource = this.PartialTemperatureSource,
+                CpuLoadPercent = IsValidCpuLoad(CpuLoadPercent) ? CpuLoadPercent : null,
                 CpuClockGHz = this.CpuClockGHz,
                 PowerMode = this.PowerMode,
                 DynamicPl1W = this.DynamicPl1W,
@@ -182,11 +192,13 @@ namespace Mknk.LaptopFanChecker
     {
         internal const int MaxIntervalSeconds = 3;
         internal bool TemperatureIsCpuDirect { get; set; }
+        internal string PartialTemperatureSource { get; set; }
         internal bool StartsNewSeries { get; set; }
 
         internal bool CanFollow(TelemetrySample previous, bool temperatureSeries)
         {
-            if (StartsNewSeries || (temperatureSeries && TemperatureIsCpuDirect != previous.TemperatureIsCpuDirect))
+            if (StartsNewSeries || (temperatureSeries && (TemperatureIsCpuDirect != previous.TemperatureIsCpuDirect ||
+                PartialTemperatureSource != previous.PartialTemperatureSource)))
                 return false;
 
             double elapsed = ElapsedSeconds - previous.ElapsedSeconds;

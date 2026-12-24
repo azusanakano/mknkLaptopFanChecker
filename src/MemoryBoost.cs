@@ -104,6 +104,33 @@ namespace Mknk.LaptopFanChecker
 
         internal static bool TryTrimBackgroundProcess(Process process, int currentId, int sessionId, string userSid, CancellationToken cancellation)
         {
+            return TryTrimBackgroundProcess(process, currentId, sessionId, userSid, cancellation, ReadForegroundImage);
+        }
+
+        private static string ImagePath(NativeHandle handle)
+        {
+            if (handle.IsInvalid) return null;
+            StringBuilder path = new StringBuilder(32768);
+            int length = path.Capacity;
+            return QueryFullProcessImageName(handle, 0, path, ref length) ? path.ToString() : null;
+        }
+
+        internal static string ReadForegroundImage(int candidateId)
+        {
+            IntPtr window = GetForegroundWindow();
+            uint foreground;
+            if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out foreground) == 0 ||
+                foreground == 0 || foreground == candidateId) return null;
+            using (NativeHandle handle = OpenProcess(0x1000, false, (int)foreground))
+            {
+                string path = ImagePath(handle);
+                return GetForegroundWindow() == window ? path : null;
+            }
+        }
+
+        internal static bool TryTrimBackgroundProcess(Process process, int currentId, int sessionId, string userSid,
+            CancellationToken cancellation, Func<int, string> readForegroundImage)
+        {
             try
             {
                 if (cancellation.IsCancellationRequested || process.Id == currentId || process.SessionId != sessionId ||
@@ -115,15 +142,14 @@ namespace Mknk.LaptopFanChecker
                     bool critical;
                     if (handle.IsInvalid || !IsProcessCritical(handle, out critical) || critical)
                         return false;
-                    StringBuilder path = new StringBuilder(32768);
-                    int length = path.Capacity;
-                    if (!QueryFullProcessImageName(handle, 0, path, ref length))
+                    string path = ImagePath(handle);
+                    if (String.IsNullOrWhiteSpace(path))
                         return false;
                     string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
                     if (String.IsNullOrWhiteSpace(windows))
                         return false;
                     windows = windows.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-                    if (path.ToString().StartsWith(windows, StringComparison.OrdinalIgnoreCase))
+                    if (path.StartsWith(windows, StringComparison.OrdinalIgnoreCase))
                         return false;
                     NativeHandle token;
                     if (!OpenProcessToken(handle, 0x0008, out token))
@@ -134,24 +160,12 @@ namespace Mknk.LaptopFanChecker
                         if (owner.User == null || owner.User.Value != userSid)
                             return false;
                     }
-                    uint foreground;
-                    GetWindowThreadProcessId(GetForegroundWindow(), out foreground);
-                    if (foreground == process.Id || cancellation.IsCancellationRequested)
-                        return false;
-                    // Also protect renderers/helpers using the foreground application's executable.
-                    if (foreground != 0)
-                    {
-                        using (NativeHandle foregroundHandle = OpenProcess(0x1000, false, (int)foreground))
-                        {
-                            StringBuilder foregroundPath = new StringBuilder(32768);
-                            int foregroundLength = foregroundPath.Capacity;
-                            if (foregroundHandle.IsInvalid || !QueryFullProcessImageName(foregroundHandle, 0, foregroundPath, ref foregroundLength))
-                                return false;
-                            if (String.Equals(path.ToString(), foregroundPath.ToString(), StringComparison.OrdinalIgnoreCase))
-                                return false;
-                        }
-                    }
-                    return EmptyWorkingSet(handle);
+                    if (cancellation.IsCancellationRequested) return false;
+                    string foreground = readForegroundImage(process.Id);
+                    // Protect foreground helpers too. Skip if the active application is unknown.
+                    if (String.IsNullOrWhiteSpace(foreground) ||
+                        String.Equals(path, foreground, StringComparison.OrdinalIgnoreCase)) return false;
+                    return !cancellation.IsCancellationRequested && EmptyWorkingSet(handle);
                 }
             }
             catch { return false; } // Exited, inaccessible and protected processes are skipped.

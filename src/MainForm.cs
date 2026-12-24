@@ -28,7 +28,7 @@ namespace Mknk.LaptopFanChecker
             _reader = reader;
             _startupMonitorMode = startupMonitorMode;
             _demoMode = demoMode;
-            _settings = AppSettings.Load();
+            _settings = AppSettings.Load(demoMode);
 
             Text = AppInfo.ProductName + " " + AppInfo.VersionLabel + (_demoMode ? " [デモ]" : "");
             _applicationIcon = LoadApplicationIcon();
@@ -112,13 +112,13 @@ namespace Mknk.LaptopFanChecker
             HeatAlert alert = RefreshSensors();
             if (!_startupMonitorMode || alert != null || !_settings.HeatMonitoringEnabled) return;
 
-            bool available = _lastSnapshot != null && _lastSnapshot.HasUsableTemperature;
+            bool available = _lastSnapshot != null && _lastSnapshot.HasCompleteTemperature;
             _trayIcon.ShowBalloonTip(
                 5000,
-                available ? "CPU温度監視を開始" : "CPU温度を取得できません",
+                available ? "CPU温度監視を開始" : "CPU温度の監視に制限があります",
                 available
                     ? "異常発熱の監視を開始しました。負荷テストは実行しません。"
-                    : "自動監視は起動しましたが、温度センサーがありません。ドライバーとセンサー一覧を確認してください。",
+                    : "自動監視は起動しましたが、温度の取得が不十分です。ドライバーとセンサー一覧を確認してください。",
                 available ? ToolTipIcon.Info : ToolTipIcon.Warning);
         }
 
@@ -205,12 +205,13 @@ namespace Mknk.LaptopFanChecker
 
         private void ShowMonitoringStatus(SensorSnapshot snapshot)
         {
-            if (snapshot != null && !snapshot.HasUsableTemperature)
+            if (snapshot != null && !snapshot.HasCompleteTemperature)
             {
                 string reason = String.IsNullOrWhiteSpace(snapshot.TemperatureFailureReason)
                     ? "CPU温度センサーを取得できません。"
                     : snapshot.TemperatureFailureReason;
-                SetResultDisplay(VerdictLevel.Caution, "CPU温度を取得できません", reason,
+                string title = snapshot.HasUsableTemperature ? "CPU温度を一部しか取得できません" : "CPU温度を取得できません";
+                SetResultDisplay(VerdictLevel.Caution, title, reason,
                     "［温度取得を再検出・修復］を実行し、必要な場合はPCを再起動してください。");
                 return;
             }
@@ -246,11 +247,11 @@ namespace Mknk.LaptopFanChecker
         {
             if (_initializingStartup || _demoMode)
                 return;
-            if (_startupCheck.Checked && (_lastSnapshot == null || !_lastSnapshot.HasUsableTemperature))
+            if (_startupCheck.Checked && (_lastSnapshot == null || !_lastSnapshot.HasCompleteTemperature))
             {
                 DialogResult register = MessageBox.Show(
-                    "現在はCPU温度を取得できていません。\r\nドライバー修復やPC再起動後に取得できる場合があります。\r\n\r\n自動起動だけ先に登録しますか？",
-                    "CPU温度は現在未検出です", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                    "現在はCPU温度の取得が不十分です。\r\nドライバー修復やPC再起動後に取得できる場合があります。\r\n\r\n自動起動だけ先に登録しますか？",
+                    "CPU温度の監視に制限があります", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 if (register != DialogResult.Yes)
                 {
                     SetStartupChecked(false);
@@ -264,7 +265,7 @@ namespace Mknk.LaptopFanChecker
             _startupCheck.Enabled = true;
             if (error != null)
             {
-                SetStartupChecked(!_startupCheck.Checked);
+                SetStartupChecked(StartupTaskManager.IsEnabled());
                 MessageBox.Show(error, "自動起動設定", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             else
@@ -296,7 +297,7 @@ namespace Mknk.LaptopFanChecker
         {
             if (_monitorValue == null)
                 return;
-            bool temperatureAvailable = _lastSnapshot != null && _lastSnapshot.HasUsableTemperature;
+            bool temperatureAvailable = _lastSnapshot != null && _lastSnapshot.HasCompleteTemperature;
             if (IsTestActive())
             {
                 _monitorValue.Text = "検査中";
@@ -305,9 +306,10 @@ namespace Mknk.LaptopFanChecker
             }
             else if (_settings.HeatMonitoringEnabled && !temperatureAvailable)
             {
-                _monitorValue.Text = "監視不可";
+                bool partial = _lastSnapshot != null && _lastSnapshot.HasUsableTemperature;
+                _monitorValue.Text = partial ? "監視制限" : "監視不可";
                 _monitorValue.ForeColor = Amber;
-                _monitorDetail.Text = "CPU温度センサー未検出";
+                _monitorDetail.Text = partial ? "CPU温度の一部が未取得" : "CPU温度センサー未検出";
             }
             else
             {
@@ -347,10 +349,11 @@ namespace Mknk.LaptopFanChecker
             try
             {
                 PollSensors(reload: true);
-                if (!_lastSnapshot.HasUsableTemperature)
+                DriverAction action = SensorDiagnostics.ManualDriverAction(_lastSnapshot, _demoMode);
+                if (action != DriverAction.None)
                 {
                     checkedDriver = true;
-                    driverReady = SensorDriverManager.OfferInstallOrUpdate(false);
+                    driverReady = SensorDriverManager.OfferInstallOrUpdate(false, action == DriverAction.Repair);
                     PollSensors(reload: true);
                 }
             }
@@ -366,9 +369,9 @@ namespace Mknk.LaptopFanChecker
             }
 
             if (_closing || _monitoring.CurrentAlert != null) return;
-            if (_lastSnapshot.HasUsableTemperature)
+            if (_lastSnapshot.HasCompleteTemperature)
             {
-                MessageBox.Show("CPU温度を取得できました。", checkedDriver ? "修復完了" : "再検出完了",
+                MessageBox.Show("CPU温度を取得できました。", driverReady ? "修復完了" : "再検出完了",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -376,9 +379,11 @@ namespace Mknk.LaptopFanChecker
             string reason = String.IsNullOrWhiteSpace(_lastSnapshot.TemperatureFailureReason)
                 ? "CPU温度センサーはまだ検出されていません。"
                 : _lastSnapshot.TemperatureFailureReason;
+            if (checkedDriver && !_lastSnapshot.LowLevelDriverLoaded)
+                reason += driverReady ? "\r\n\r\nドライバーを有効にするため、PCを再起動してください。"
+                                      : "\r\n\r\nドライバーの導入・更新・修復は完了していません。";
             MessageBox.Show(
-                reason + (driverReady ? "\r\n\r\nドライバーを有効にするため、PCを再起動してください。" : "\r\n\r\nドライバーの導入・更新は完了していません。") +
-                "\r\nそれでも未検出なら、［検出センサー一覧］の内容をお送りください。",
+                reason + "\r\n［検出センサー一覧］で取得状況を確認してください。",
                 "CPU温度の取得確認", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 

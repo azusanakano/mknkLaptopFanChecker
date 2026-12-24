@@ -32,7 +32,7 @@ namespace Mknk.LaptopFanChecker
             {
                 string startupExecutable = ResolveStartupExecutablePath(executablePath);
                 if (!File.Exists(startupExecutable))
-                    return "自動起動に使う実行ファイルが見つかりません。ZIPを展開し直してください。";
+                    return "自動起動に使う実行ファイルが見つかりません。起動したEXEの保存場所を確認してください。";
 
                 string command = BuildRunCommand(startupExecutable);
                 if (command.Length > 260)
@@ -44,9 +44,8 @@ namespace Mknk.LaptopFanChecker
                 if (String.IsNullOrWhiteSpace(userId))
                     return "現在のWindowsユーザーを確認できません。";
 
-                string managedExecutable = Path.GetFullPath(executablePath);
                 taskXmlPath = Path.Combine(Path.GetTempPath(), "mknk-fan-monitor-" + Guid.NewGuid().ToString("N") + ".xml");
-                File.WriteAllText(taskXmlPath, BuildTaskXml(managedExecutable, userId), Encoding.Unicode);
+                File.WriteAllText(taskXmlPath, BuildTaskXml(startupExecutable, userId), Encoding.Unicode);
                 ProcessResult createResult = RunSchtasks("/Create /TN \"" + TaskName + "\" /XML \"" + taskXmlPath + "\" /F");
                 if (createResult.ExitCode != 0)
                     return "管理者センサー用の自動起動タスクを作成できませんでした。" + createResult.Output;
@@ -87,6 +86,8 @@ namespace Mknk.LaptopFanChecker
 
         public static string ResolveStartupExecutablePath(string executablePath)
         {
+            if (AppPaths.PortableExecutable != null)
+                return AppPaths.PortableExecutable;
             if (String.IsNullOrWhiteSpace(executablePath))
                 throw new ArgumentException("実行ファイルのパスが必要です。", "executablePath");
 
@@ -196,17 +197,23 @@ namespace Mknk.LaptopFanChecker
                 if (HasRunEntry())
                     return "Windowsのユーザー別自動起動設定を解除できませんでした。";
 
-                ProcessResult result = HasScheduledTask()
-                    ? RunSchtasks("/Delete /TN \"" + TaskName + "\" /F")
-                    : new ProcessResult { ExitCode = 0, Output = String.Empty };
-                if (result.ExitCode != 0)
-                    return "自動起動タスクの削除に失敗しました。" + result.Output;
-                return null;
+                return RemoveScheduledTask(RunSchtasks);
             }
             catch (Exception ex)
             {
                 return "Windowsログイン時の自動起動を解除できませんでした。" + ex.Message;
             }
+        }
+
+        internal static string RemoveScheduledTask(Func<string, ProcessResult> run)
+        {
+            ProcessResult query = run("/Query /TN \"" + TaskName + "\"");
+            // A failed query can also mean insufficient access. Do not infer successful deletion.
+            if (query.ExitCode != 0)
+                return "自動起動タスクの有無を確認できませんでした。タスク スケジューラで「" + TaskName +
+                    "」を確認してください。登録がなければ追加の操作は不要です。\r\n\r\n" + query.Output;
+            ProcessResult result = run("/Delete /TN \"" + TaskName + "\" /F");
+            return result.ExitCode == 0 ? null : "自動起動タスクの削除に失敗しました。" + result.Output;
         }
 
         private static bool HasRunEntry()
@@ -264,7 +271,7 @@ namespace Mknk.LaptopFanChecker
             }
         }
 
-        private sealed class ProcessResult
+        internal sealed class ProcessResult
         {
             public int ExitCode;
             public string Output;

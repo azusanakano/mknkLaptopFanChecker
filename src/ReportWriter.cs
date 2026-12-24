@@ -15,6 +15,13 @@ namespace Mknk.LaptopFanChecker
             return String.Join(",", fields.Select(Quote));
         }
 
+        public static string Number(double? value, string format)
+        {
+            if (!value.HasValue || Double.IsNaN(value.Value) || Double.IsInfinity(value.Value))
+                return String.Empty;
+            return value.Value.ToString(format, CultureInfo.InvariantCulture);
+        }
+
         private static string Quote(string value)
         {
             return "\"" + (value ?? String.Empty).Replace("\"", "\"\"") + "\"";
@@ -77,7 +84,7 @@ namespace Mknk.LaptopFanChecker
 
         public static string ResolveReportDirectory()
         {
-            string portable = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Reports");
+            string portable = Path.Combine(AppPaths.ApplicationDirectory, "Reports");
             try
             {
                 Directory.CreateDirectory(portable);
@@ -98,7 +105,7 @@ namespace Mknk.LaptopFanChecker
             return new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None), new UTF8Encoding(true));
         }
 
-        private static void WriteCsv(TextWriter writer, IList<TelemetrySample> samples)
+        internal static void WriteCsv(TextWriter writer, IList<TelemetrySample> samples)
         {
             writer.WriteLine("timestamp,elapsed_seconds,phase,cpu_temperature_c,cpu_load_percent,fan_rpm,fan_control_percent,fan_sensor_available,temperature_sensor,fan_sensor,sensor_source,cpu_clock_ghz,power_mode,dynamic_pl1_w,cpu_package_power_w");
             foreach (TelemetrySample sample in samples)
@@ -107,18 +114,18 @@ namespace Mknk.LaptopFanChecker
                     sample.Timestamp.ToString("yyyy-MM-dd HH:mm:ss"),
                     sample.ElapsedSeconds.ToString("0.0", CultureInfo.InvariantCulture),
                     PhaseName(sample.Phase),
-                    Number(sample.TemperatureC, "0.0"),
-                    Number(sample.CpuLoadPercent, "0.0"),
-                    Number(sample.FanRpm, "0"),
-                    Number(sample.FanControlPercent, "0.0"),
+                    Csv.Number(sample.TemperatureC, "0.0"),
+                    Csv.Number(sample.CpuLoadPercent, "0.0"),
+                    Csv.Number(sample.FanRpm, "0"),
+                    Csv.Number(sample.FanControlPercent, "0.0"),
                     sample.FanSensorAvailable ? "true" : "false",
                     sample.TemperatureSensorName,
                     sample.FanSensorName,
                     sample.SensorSource,
-                    sample.CpuClockGHz.HasValue ? Number(sample.CpuClockGHz, "0.00") : String.Empty,
+                    Csv.Number(sample.CpuClockGHz, "0.00"),
                     sample.PowerMode.ToString(),
-                    PowerMetrics.Valid(sample.DynamicPl1W) ? Number(sample.DynamicPl1W, "0.00") : String.Empty,
-                    PowerMetrics.Valid(sample.CpuPackagePowerW) ? Number(sample.CpuPackagePowerW, "0.00") : String.Empty));
+                    PowerMetrics.Valid(sample.DynamicPl1W) ? Csv.Number(sample.DynamicPl1W, "0.00") : String.Empty,
+                    PowerMetrics.Valid(sample.CpuPackagePowerW) ? Csv.Number(sample.CpuPackagePowerW, "0.00") : String.Empty));
             }
         }
 
@@ -232,6 +239,7 @@ namespace Mknk.LaptopFanChecker
                 case TestPhase.Aborted: return "中断";
                 case TestPhase.SafetyStop: return "高温停止";
                 case TestPhase.SensorLost: return "温度取得不能で停止";
+                case TestPhase.TemperatureIncomplete: return "CPU温度の一部欠測で停止";
                 case TestPhase.SensorChanged: return "温度の取得元変更で停止";
                 case TestPhase.SamplingInterrupted: return "温度測定の中断で停止";
                 default: return "常時監視";

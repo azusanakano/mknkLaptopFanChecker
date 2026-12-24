@@ -41,11 +41,20 @@ namespace Mknk.LaptopFanChecker
             ShowWindowOnCriticalAlert = true;
         }
 
-        public static string SettingsDirectory
+        private static string LegacySettingsDirectory
         {
             get
             {
                 return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "mknkLaptopFanChecker");
+            }
+        }
+
+        public static string SettingsDirectory
+        {
+            get
+            {
+                return AppPaths.PortableExecutable == null ? LegacySettingsDirectory
+                    : Path.Combine(AppPaths.ApplicationDirectory, "mknkLaptopFanChecker-data");
             }
         }
 
@@ -54,9 +63,17 @@ namespace Mknk.LaptopFanChecker
             get { return Path.Combine(SettingsDirectory, "settings.ini"); }
         }
 
-        public static AppSettings Load()
+        public static AppSettings Load() { return Load(false); }
+
+        internal static AppSettings Load(bool demo)
         {
-            return Load(SettingsPath);
+            return AppPaths.PortableExecutable == null ? Load(SettingsPath) :
+                LoadPortable(SettingsPath, Path.Combine(LegacySettingsDirectory, "settings.ini"), demo);
+        }
+
+        internal static AppSettings LoadPortable(string path, string legacyPath, bool demo)
+        {
+            return Load(demo || File.Exists(path) ? path : legacyPath);
         }
 
         internal static AppSettings Load(string path)

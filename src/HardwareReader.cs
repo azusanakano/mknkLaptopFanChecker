@@ -82,6 +82,7 @@ namespace Mknk.LaptopFanChecker
                 SensorSnapshot snapshot = new SensorSnapshot();
                 Version installedDriver = SensorDriverManager.InstalledVersion();
                 snapshot.LowLevelDriverInstalled = installedDriver != null;
+                snapshot.LowLevelDriverOutdated = SensorDiagnostics.NeedsDriverUpdate(installedDriver, SensorDriverManager.MinimumSupportedVersion);
                 snapshot.LowLevelDriverVersion = installedDriver == null ? "未導入" : installedDriver.ToString();
                 snapshot.LowLevelDriverLoaded = SensorDriverManager.IsLoaded();
                 snapshot.ProcessElevated = SensorDriverManager.IsProcessElevated();
@@ -91,6 +92,7 @@ namespace Mknk.LaptopFanChecker
                 snapshot.Error = _openError;
 
                 List<SensorRecord> records = new List<SensorRecord>();
+                bool interrupted = false;
                 if (_opened)
                 {
                     try
@@ -101,15 +103,13 @@ namespace Mknk.LaptopFanChecker
                     }
                     catch (Exception ex)
                     {
+                        interrupted = true;
                         snapshot.Error = AppendError(snapshot.Error, "センサー更新: " + ex.Message);
                     }
                 }
 
-                CoolingSensorSelection.SelectTemperature(records, snapshot);
-                CoolingSensorSelection.SelectCpuLoad(records, snapshot);
-                snapshot.CpuClockGHz = CpuClockMetrics.SelectGHz(records);
+                _coolingSensors.SelectCpuMetrics(records, snapshot, Profile.CpuSocketCount, interrupted);
                 snapshot.PowerMode = _powerMode.Current;
-                snapshot.CpuPackagePowerW = PowerMetrics.PackageWatts(records, Profile.CpuSocketCount);
                 if (_pl1 != null && snapshot.LowLevelDriverLoaded)
                     snapshot.DynamicPl1W = _pl1.ReadWatts();
                 _coolingSensors.SelectFan(records, snapshot);
@@ -352,8 +352,9 @@ namespace Mknk.LaptopFanChecker
                     foreach (ManagementObject item in results)
                     using (item)
                     {
-                        if (item["LoadPercentage"] != null)
-                            values.Add(Convert.ToDouble(item["LoadPercentage"], CultureInfo.InvariantCulture));
+                        if (item["LoadPercentage"] == null) continue;
+                        double load = Convert.ToDouble(item["LoadPercentage"], CultureInfo.InvariantCulture);
+                        if (SensorSnapshot.IsValidCpuLoad(load)) values.Add(load);
                     }
                     return values.Count == 0 ? null : (double?)values.Average();
                 }

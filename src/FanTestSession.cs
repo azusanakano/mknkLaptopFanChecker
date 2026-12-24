@@ -55,8 +55,14 @@ namespace Mknk.LaptopFanChecker
             bool timely = CheckSampling(elapsedSeconds, received: true);
             if (snapshot.TemperatureC >= SafetyCutoffC)
             {
-                _samples.Add(snapshot.ToSample(changed || !timely ? TestPhase.SafetyStop : Phase, elapsedSeconds));
+                bool comparable = !changed && timely && snapshot.HasCompleteTemperature;
+                _samples.Add(snapshot.ToSample(comparable ? Phase : TestPhase.SafetyStop, elapsedSeconds));
                 Phase = TestPhase.SafetyStop;
+                return;
+            }
+            if (!snapshot.HasCompleteTemperature)
+            {
+                Phase = TestPhase.TemperatureIncomplete;
                 return;
             }
             if (changed)

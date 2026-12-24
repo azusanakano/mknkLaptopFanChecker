@@ -12,9 +12,11 @@
     <Compile Include="MonitoringSessionTests.cs" />
     <Compile Include="SmartBoostTests.cs" />
     <Compile Include="CoolingCompatibilityTests.cs" />
+    <Compile Include="ReviewRegressionTests.cs" />
     <Compile Include="..\src\CoolingSensorSelection.cs" Link="CoolingSensorSelection.cs" />
     <Compile Include="..\src\SmartBoostPolicy.cs" Link="SmartBoostPolicy.cs" />
     <Compile Include="..\src\AppInfo.cs" Link="AppInfo.cs" />
+    <Compile Include="..\src\AppPaths.cs" Link="AppPaths.cs" />
     <Compile Include="..\src\AppSettings.cs" Link="AppSettings.cs" />
     <Compile Include="..\src\StartupTaskManager.cs" Link="StartupTaskManager.cs" />
     <Compile Include="..\src\Models.cs" Link="Models.cs" />

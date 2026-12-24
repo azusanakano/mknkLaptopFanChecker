@@ -12,6 +12,8 @@ build/
 artifacts/
 Reports/
 HeatAlerts/
+mknkLaptopFanChecker-data/
+mknkLaptopFanChecker-docs/
 *.user.config
 
 # OS metadata

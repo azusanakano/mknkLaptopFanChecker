@@ -95,8 +95,15 @@ namespace Mknk.LaptopFanChecker
             bool update = SensorDiagnostics.NeedsDriverUpdate(installed, RequiredVersion);
             if (installed != null && !update && !forceRepair)
                 return true;
+            if (forceRepair && installed != null && installed > RequiredVersion)
+            {
+                MessageBox.Show("導入済みのPawnIOは同梱版より新しいため、同梱版での修復は行いません。導入済みのバージョンで修復してください。",
+                    "ドライバーの確認", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return false;
+            }
 
-            string reason = forceRepair && installed != null && !update
+            bool repair = forceRepair && installed != null && !update;
+            string reason = repair
                 ? "CPU温度を取得できないため、公式PawnIOドライバー " + installed + " を修復インストールします。"
                 : update
                 ? "CPU温度とファンRPMの取得に使う公式PawnIOドライバー " + installed + " は古いため、" + RequiredVersion + " へ更新が必要です。"
@@ -105,7 +112,7 @@ namespace Mknk.LaptopFanChecker
                 ? "\r\n\r\n自動監視を有効にするには導入を推奨します。"
                 : "\r\n\r\n導入しない場合も起動できますが、温度・RPMを取得できない機種があります。";
             DialogResult answer = MessageBox.Show(
-                reason + extra + "\r\n\r\n公式ドライバーを今すぐ" + (forceRepair && !update ? "修復" : update ? "更新" : "導入") + "しますか？",
+                reason + extra + "\r\n\r\n公式ドライバーを今すぐ" + (repair ? "修復" : update ? "更新" : "導入") + "しますか？",
                 "センサードライバーの確認",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question);
@@ -115,7 +122,7 @@ namespace Mknk.LaptopFanChecker
             string installer = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "PawnIO_setup.exe");
             if (!File.Exists(installer))
             {
-                MessageBox.Show("PawnIO_setup.exe が見つかりません。配布ZIPを展開し直してください。", "ドライバー導入エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("内蔵のPawnIO_setup.exe が見つかりません。アプリを起動し直してください。", "ドライバー導入エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return false;
             }
 
@@ -129,7 +136,7 @@ namespace Mknk.LaptopFanChecker
 
             if (!String.Equals(actualHash, ExpectedInstallerSha256, StringComparison.OrdinalIgnoreCase))
             {
-                MessageBox.Show("PawnIO_setup.exe のSHA-256が公式配布物と一致しないため、実行を拒否しました。\r\nZIPを再取得してください。", "安全のため停止", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("PawnIO_setup.exe のSHA-256が公式配布物と一致しないため、実行を拒否しました。\r\n配布用EXEを再取得してください。", "安全のため停止", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return false;
             }
 

@@ -70,6 +70,14 @@ namespace Mknk.LaptopFanChecker
             return IsEfficiencyMode(mode) || (Valid(pl1) && pl1 <= LowWatts);
         }
 
+        internal static bool RequiresReconfirmation(SensorSnapshot shown, SensorSnapshot latest)
+        {
+            if (latest == null || !latest.HasCompleteTemperature) return false;
+            return latest.PowerMode != shown.PowerMode ||
+                (!NeedsPowerCheck(shown.PowerMode, shown.DynamicPl1W) &&
+                  NeedsPowerCheck(latest.PowerMode, latest.DynamicPl1W));
+        }
+
         public static string Preflight(WindowsPowerMode? mode, double? pl1)
         {
             string message = "Windows 電源モード　" + FormatMode(mode) + "　　動的PL1　" + FormatWatts(pl1);
@@ -96,7 +104,7 @@ namespace Mknk.LaptopFanChecker
                 if (block[Window - 1].ElapsedSeconds - block[0].ElapsedSeconds > 8) continue;
                 bool haveLimit = block.All(s => Valid(s.DynamicPl1W));
                 bool havePower = block.All(s => Valid(s.CpuPackagePowerW));
-                bool busy = block.All(s => s.CpuLoadPercent >= 60);
+                bool busy = block.All(s => SensorSnapshot.IsValidCpuLoad(s.CpuLoadPercent) && s.CpuLoadPercent >= 60);
                 bool lowLimit = haveLimit && block.All(s => s.DynamicPl1W <= LowWatts);
                 bool lowPower = havePower && busy && block.All(s => s.CpuPackagePowerW <= LowWatts);
                 bool reducedLimit = haveLimit && block.All(s => s.DynamicPl1W <= priorLimit * 0.75) &&

@@ -20,6 +20,8 @@ namespace Mknk.LaptopFanChecker
 
         public bool ShouldRun(DateTime nowUtc, bool? lowMemory, bool enabled, bool blocked)
         {
+            // A portable setting may come from a PC with a clock ahead of this one.
+            if (LastAttemptUtc > nowUtc) LastAttemptUtc = nowUtc;
             if (_lastSampleUtc.HasValue && (nowUtc < _lastSampleUtc.Value || nowUtc - _lastSampleUtc.Value > TimeSpan.FromSeconds(15)))
                 _lowSinceUtc = null;
             _lastSampleUtc = nowUtc;

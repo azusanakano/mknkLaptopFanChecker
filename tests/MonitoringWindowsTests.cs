@@ -32,6 +32,15 @@ internal static class MonitoringWindowsTests
         return new SensorSnapshot { TemperatureC = 45, CpuLoadPercent = 12, FanRpm = 800, FanSensorAvailable = true };
     }
 
+    private static SensorSnapshot PartialReading()
+    {
+        var snapshot = Reading();
+        snapshot.TemperatureIsCpuDirect = true;
+        snapshot.TemperatureFailureReason = "partial socket";
+        typeof(SensorSnapshot).GetProperty("PartialTemperatureSource", Private).SetValue(snapshot, "cpu0");
+        return snapshot;
+    }
+
     private static T Field<T>(object owner, string name)
     {
         return (T)owner.GetType().GetField(name, Private).GetValue(owner);
@@ -42,6 +51,44 @@ internal static class MonitoringWindowsTests
         if (ok) return;
         failures++;
         Console.Error.WriteLine("FAIL: " + description);
+    }
+
+    private static void CheckTray(MainForm form, AppSettings settings)
+    {
+        typeof(MainForm).GetField("_shownTrayHint", Private).SetValue(form, true);
+        form.Close();
+        Check(!form.IsDisposed && !form.Visible && Field<NotifyIcon>(form, "_trayIcon").Visible,
+            "closing the window keeps the tray icon alive");
+        settings.MetricOverlayEnabled = true;
+        typeof(MainForm).GetMethod("ShowFromTray", Private).Invoke(form, new object[] { false });
+        Check(form.Visible && settings.MetricOverlayEnabled, "temporary restore preserves the overlay preference");
+        settings.MetricOverlayEnabled = false;
+    }
+
+    private static void CheckOverlayControls()
+    {
+        Type type = typeof(MainForm).GetNestedType("MetricOverlayForm", BindingFlags.NonPublic);
+        var workArea = new Rectangle(0, 0, 1280, 720);
+        using (var overlay = (Form)Activator.CreateInstance(type, SystemFonts.DefaultFont, workArea, new Point(45, 60)))
+        {
+            // Use a hidden form. Never reposition the desktop cursor.
+            IntPtr handle = overlay.Handle;
+            typeof(Form).GetMethod("OnLoad", Private).Invoke(overlay, new object[] { EventArgs.Empty });
+            Check(overlay.Location == new Point(45, 60), "restore saved overlay position");
+            var args = new MouseEventArgs(MouseButtons.Left, 1, 4, 4, 0);
+            var card = ((TableLayoutPanel)overlay.Controls[0]).GetControlFromPosition(0, 0);
+            typeof(Control).GetMethod("OnMouseDown", Private).Invoke(card.Controls[0], new object[] { args });
+            Check(overlay.Capture, "left drag captures mouse input on a label");
+            Point offset = overlay.PointToClient(Cursor.Position);
+            offset.Offset(-15, -5);
+            type.GetField("_dragOffset", Private).SetValue(overlay, offset);
+            type.GetMethod("OnMouseMove", Private).Invoke(overlay, new object[] { args });
+            overlay.Capture = false;
+            Check(overlay.Location != new Point(45, 60), "simulated drag offset moves the overlay");
+            object[] key = { Message.Create(handle, 0x0100, (IntPtr)Keys.Escape, IntPtr.Zero), Keys.Escape };
+            bool consumed = (bool)type.GetMethod("ProcessCmdKey", Private).Invoke(overlay, key);
+            Check(consumed && overlay.IsDisposed, "escape closes the overlay");
+        }
     }
 
     private static void CheckHeader(MainForm form, string version)
@@ -184,6 +231,18 @@ internal static class MonitoringWindowsTests
             "a long delay during load ends the test and restores monitoring");
         Check(Field<Button>(form, "_reportButton").Enabled, "allow saving a test interrupted by a sampling gap");
         CheckSavedReport(form, "interrupted load", 16);
+
+        reader.Next = () => new SensorSnapshot { TemperatureC = 52, TemperatureIsCpuDirect = true };
+        refresh.Invoke(form, null);
+        begin.Invoke(form, null);
+        for (int i = 1; i <= 10; i++)
+            record.Invoke(form, new object[] { reader.Next(), (double)i });
+        reader.Diagnostics = () => "partial socket";
+        reader.Next = PartialReading;
+        refresh.Invoke(form, null);
+        Check(monitor.Text == "監視制限" && Field<Label>(form, "_resultTitle").Text.Contains("一部") &&
+            !Field<Button>(form, "_stopButton").Enabled, "partial coverage stops the load and limits monitoring");
+        CheckSavedReport(form, "partial socket", 11);
     }
 
     private static void CheckSavedReport(MainForm form, string expected, int count)
@@ -194,6 +253,8 @@ internal static class MonitoringWindowsTests
             string html = File.ReadAllText(saved.HtmlPath);
             Check(html.Contains(expected) && !html.Contains("later monitoring"), "saved diagnostics: " + expected);
             Check(html.Contains(Field<Label>(form, "_resultTitle").Text), "HTML contains the current verdict");
+            string version = FileVersionInfo.GetVersionInfo(typeof(MainForm).Assembly.Location).ProductVersion;
+            Check(html.Contains(" " + version + " / "), "HTML footer matches the executable version");
             Check(File.ReadAllLines(saved.CsvPath).Length == count + 1, "CSV contains only the current test");
         }
         finally
@@ -254,6 +315,12 @@ internal static class MonitoringWindowsTests
                     refresh.Invoke(form, null);
                     Check(monitor.Text == "監視中" && title.Text == normal, kind + " recovery restores both displays");
                 }
+                reader.Next = PartialReading;
+                refresh.Invoke(form, null);
+                Check(monitor.Text == "監視制限" && title.Text.Contains("一部"), "partial readings are visible");
+                reader.Next = Reading;
+                refresh.Invoke(form, null);
+                Check(monitor.Text == "監視中" && title.Text == normal, "full coverage restores monitoring");
                 CheckChartLines(3, true, true, true);
                 CheckChartLines(4, true, false, false);
                 CheckChartLines(1, true, false, false, elapsed: 3.001);
@@ -261,7 +328,9 @@ internal static class MonitoringWindowsTests
                 CheckChartLines(1, false, false, true);
                 CheckReload(form, reader, normal);
                 CheckTestReports(form, reader);
-                if (failures == 0) Console.WriteLine("PASS: " + version + " title, header, tray, graph gaps, reload alerts, recovery and saved test reports");
+                CheckTray(form, settings);
+                CheckOverlayControls();
+                if (failures == 0) Console.WriteLine("PASS: " + version + " title, header, tray, overlay, graph gaps, reload alerts, partial CPU coverage and saved reports");
                 return failures == 0 ? 0 : 1;
             }
             finally { typeof(MainForm).GetMethod("ExitApplication", Private).Invoke(form, null); }

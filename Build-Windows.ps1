@@ -64,13 +64,15 @@ if ($LASTEXITCODE -ne 0) {
 }
 Copy-Item $configPath ($outputPath + '.config') -Force
 if ($outputDir -ne $runtimeDir) {
-    Get-ChildItem -LiteralPath $runtimeDir -File |
-        Where-Object { $_.Name -ne 'mknkLaptopFanChecker.exe' -and $_.Name -ne 'mknkLaptopFanChecker.exe.config' } |
-        Copy-Item -Destination $outputDir -Force
+    . (Join-Path $projectRoot 'native-launcher-source/PortableFiles.ps1')
+    foreach ($file in Get-PortableFiles) {
+        if (!$file.Runtime -or $file.Path -in 'runtime/mknkLaptopFanChecker.exe', 'runtime/mknkLaptopFanChecker.exe.config') { continue }
+        Copy-Item -LiteralPath (Join-Path $projectRoot $file.Path) -Destination $outputDir -Force
+    }
 }
 Write-Host "Built: $outputPath"
 
 if ($Run) {
-    $runArguments = if ($Demo) { '--demo' } else { '' }
-    Start-Process -FilePath $outputPath -ArgumentList $runArguments
+    if ($Demo) { Start-Process -FilePath $outputPath -ArgumentList '--demo' }
+    else { Start-Process -FilePath $outputPath -Verb RunAs }
 }

@@ -6,9 +6,20 @@ using System.Text;
 
 namespace Mknk.LaptopFanChecker
 {
+    internal enum DriverAction { None, InstallOrUpdate, Repair }
+
     public static class SensorDiagnostics
     {
         internal const string ReportUnavailable = "センサー一覧を取得できませんでした。";
+
+        internal static DriverAction ManualDriverAction(SensorSnapshot reading, bool demo)
+        {
+            if (demo || reading == null || reading.HasUsableTemperature) return DriverAction.None;
+            if (reading.LowLevelDriverOutdated) return DriverAction.InstallOrUpdate;
+            if (reading.LowLevelDriverLoaded) return DriverAction.None;
+            if (!reading.LowLevelDriverInstalled) return DriverAction.InstallOrUpdate;
+            return reading.ProcessElevated ? DriverAction.Repair : DriverAction.None;
+        }
 
         internal static string BuildReport(SystemProfile profile, SensorSnapshot reading, IList<SensorRecord> records,
             Version requiredDriverVersion, string openError)

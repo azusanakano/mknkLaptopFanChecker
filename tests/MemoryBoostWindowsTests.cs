@@ -40,7 +40,30 @@ internal static class MemoryBoostWindowsTests
                 Check(!MemoryBoost.TryTrimBackgroundProcess(child, current.Id, current.SessionId, identity.User.Value, new CancellationToken(true)), "cancelled operation excluded");
                 child.Refresh();
                 long before = child.WorkingSet64;
-                Check(MemoryBoost.TryTrimBackgroundProcess(child, current.Id, current.SessionId, identity.User.Value, CancellationToken.None), "owned background child trimmed");
+                Func<Func<int, string>, CancellationToken, bool> trim = (read, token) =>
+                    MemoryBoost.TryTrimBackgroundProcess(child, current.Id, current.SessionId, identity.User.Value, token, read);
+                Check(!trim(id => null, CancellationToken.None), "unreadable foreground excluded");
+                Check(!trim(id => current.MainModule.FileName.ToUpperInvariant(), CancellationToken.None), "foreground helpers excluded");
+                Check(!trim(id => String.Empty, CancellationToken.None), "missing foreground window excluded");
+                string other = Path.Combine(Path.GetTempPath(), "other-foreground.exe");
+                using (var cancel = new CancellationTokenSource())
+                {
+                    bool trimmed = trim(id => { cancel.Cancel(); return other; }, cancel.Token);
+                    Check(cancel.IsCancellationRequested && !trimmed, "cancellation during foreground lookup");
+                }
+                bool queried = false;
+                string live = null;
+                bool liveTrimmed = trim(id => { queried = true; return live = MemoryBoost.ReadForegroundImage(id); },
+                    CancellationToken.None);
+                Check(queried, "child passed all checks before the foreground lookup");
+                if (String.IsNullOrWhiteSpace(live) || String.Equals(live, current.MainModule.FileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    Check(!liveTrimmed, "live foreground with no safe match prevents trimming");
+                    Console.WriteLine("SKIP: live foreground unavailable or same executable; using a controlled foreground path");
+                    Check(trim(id => other, CancellationToken.None), "owned child trimmed with controlled foreground");
+                }
+                else
+                    Check(liveTrimmed, "owned background child trimmed with live foreground");
                 child.Refresh();
                 Check(!child.HasExited && child.WorkingSet64 < before, "child remains alive with lower working set");
                 Console.WriteLine("PASS: Windows memory API and exclusions; owned child " + before + " -> " + child.WorkingSet64 + " bytes");

@@ -27,6 +27,14 @@ namespace Mknk.LaptopFanChecker
                 return result;
             }
 
+            if (finalPhase == TestPhase.TemperatureIncomplete)
+            {
+                SetUnknown(result, "検査停止：CPU温度の一部を取得できません",
+                    "すべてのCPUの温度を確認できなくなったため、負荷を停止しました。");
+                result.RecommendedAction = "センサーを再検出し、すべてのCPUの温度が安定してから再検査してください。";
+                return result;
+            }
+
             if (finalPhase == TestPhase.SensorLost)
             {
                 SetUnknown(result, "検査停止：温度センサーを取得できません", "安全にCPU温度を監視できなくなったため、負荷を停止しました。");

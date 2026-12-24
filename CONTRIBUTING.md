@@ -11,6 +11,9 @@ IssueやPull Requestでは、Windows 10/11の版、PC機種、CPU、再現手順
 3. `dotnet run --project tests/EvaluatorTests.csproj -c Release` が成功すること
 4. ランチャーが `libc++.dll` と `libunwind.dll` に依存しないこと
 5. 92℃の保護停止、監視専用起動、ゆりちゃんアイコンを損なわないこと
+6. `./tests/Run-PortableTests.ps1` で単体EXEのデモ起動、実行用ファイルと資料の一致、一時展開先の削除を確認すること。`./tests/Run-PackagingTests.ps1` で同じ版の古い内蔵ファイルを拒否し、個人設定を別のビルド先にコピーしないことを確認すること
+
+ランチャーは `native-launcher-source/portable-files.inc` のファイルを取り込みます。依存物を追加・削除した場合はこの一覧も更新してください。説明書だけの変更でも、配布前にランチャーを再ビルドします。
 
 ## バージョン更新
 

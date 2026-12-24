@@ -7,9 +7,25 @@ namespace Mknk.LaptopFanChecker
     internal sealed class CoolingSensorSelection
     {
         private string _fanKey;
+        private int _observedSocketCount;
+
+        // Re-detecting a fan must not forget a previously visible CPU.
         public void Reset() { _fanKey = null; }
 
-        public static void SelectTemperature(IList<SensorRecord> records, SensorSnapshot snapshot)
+        public void SelectCpuMetrics(IList<SensorRecord> records, SensorSnapshot snapshot, int? sockets, bool interrupted)
+        {
+            int detected = records.Where(r => r.IsCpu).Select(r => r.HardwareKey).Distinct().Count();
+            _observedSocketCount = Math.Max(_observedSocketCount, detected);
+            int expected = Math.Max(sockets.GetValueOrDefault(), _observedSocketCount);
+            SelectTemperature(records, snapshot, expected, interrupted);
+            SelectCpuLoad(records, snapshot);
+            snapshot.CpuClockGHz = CpuClockMetrics.SelectGHz(records);
+            if (!interrupted && detected >= expected)
+                snapshot.CpuPackagePowerW = PowerMetrics.PackageWatts(records, sockets);
+        }
+
+        public static void SelectTemperature(IList<SensorRecord> records, SensorSnapshot snapshot,
+            int? expectedSockets = null, bool interrupted = false)
         {
             List<SensorRecord> candidates = records.Where(r => r.IsCpu && Is(r.SensorType, "Temperature") &&
                 Valid(r.Value, 0.01, 125.99) && !Contains(r.SensorName, "distance") && !Contains(r.SensorName, "tjmax")).ToList();
@@ -21,6 +37,15 @@ namespace Mknk.LaptopFanChecker
             snapshot.TemperatureC = selected.Value;
             snapshot.TemperatureSensorName = selected.SensorName + " / " + selected.HardwareName;
             snapshot.TemperatureIsCpuDirect = true;
+            var measured = new HashSet<string>(candidates.Select(r => r.HardwareKey));
+            if (interrupted || measured.Count < expectedSockets || records.Any(r => r.IsCpu && !measured.Contains(r.HardwareKey)))
+            {
+                snapshot.PartialTemperatureSource = String.Join("\n", measured.OrderBy(k => k, StringComparer.Ordinal));
+                snapshot.TemperatureSensorName = "一部のみ / " + snapshot.TemperatureSensorName;
+                snapshot.TemperatureFailureReason = interrupted
+                    ? "センサーの読み取りが途中で中断しました。"
+                    : "温度を取得できないCPUがあります。取得できた中の最高温度を表示します。";
+            }
         }
 
         public static void SelectCpuLoad(IList<SensorRecord> records, SensorSnapshot snapshot)

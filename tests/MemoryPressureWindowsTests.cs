@@ -128,14 +128,30 @@ internal static class MemoryPressureWindowsTests
                 Check(monitor.ReadLowMemory().HasValue, "repeated lifecycle supplies a reading");
                 SafeHandle notification = GetOwnedHandle(monitor);
                 IntPtr nativeHandle = notification.DangerousGetHandle();
+                uint flags;
+                Check(GetHandleInformation(nativeHandle, out flags), "owned Windows handle is valid before disposal");
                 monitor.Dispose();
                 Check(notification.IsClosed, "dispose closes each owned SafeHandle");
-                uint flags;
-                Check(!GetHandleInformation(nativeHandle, out flags), "dispose releases each exact Windows handle");
+                Check(IsInvalidHandle(nativeHandle), "dispose releases each exact Windows handle");
                 monitor.Dispose();
                 Check(!monitor.ReadLowMemory().HasValue, "read after repeated disposal remains unavailable");
             }
             finally { monitor.Dispose(); }
+        }
+    }
+
+    private static bool IsInvalidHandle(IntPtr handle)
+    {
+        try
+        {
+            uint flags;
+            return !GetHandleInformation(handle, out flags) && Marshal.GetLastWin32Error() == 6; // ERROR_INVALID_HANDLE
+        }
+        catch (SEHException)
+        {
+            // Some Windows environments raise STATUS_INVALID_HANDLE on the same probe.
+            if (Marshal.GetExceptionCode() != unchecked((int)0xC0000008)) throw;
+            return true;
         }
     }
 

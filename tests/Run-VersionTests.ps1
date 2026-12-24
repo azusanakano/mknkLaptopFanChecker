@@ -42,23 +42,18 @@ if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { 
 if ($PackagePath) {
     $zip = Get-Item -LiteralPath $PackagePath
     if ($zip.Name -ne "NekoSystem-PCFanChecker-$version-win64.zip") { throw 'Package name does not match the build.' }
-    # Compare the actual packaged files. A renamed ZIP can still contain an older build.
+    # The ZIP must contain just the standalone EXE, with no runtime or user data.
     $archive = [IO.Compression.ZipFile]::OpenRead($zip.FullName)
     try {
-        $entries = @{}
-        foreach ($entry in $archive.Entries) {
-            if ($entry.Name) { $entries.Add($entry.FullName.Replace('\', '/'), $entry) }
+        $file = 'mknkLaptopFanChecker.exe'
+        if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -cne $file) {
+            throw 'Expected exactly one portable EXE at the ZIP root.'
         }
-        foreach ($file in 'mknkLaptopFanChecker.exe', 'runtime/mknkLaptopFanChecker.exe',
-                'runtime/mknkLaptopFanChecker.exe.config', 'README.md', 'RELEASE_NOTES.md') {
-            $entry = $entries["$($zip.BaseName)/$file"]
-            if (!$entry) { throw "Missing package file: $file" }
-            $stream = $entry.Open()
-            try { $hash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
-            finally { $stream.Dispose() }
-            if ($hash -ne (Get-FileHash -LiteralPath (Join-Path $root $file) -Algorithm SHA256).Hash) {
-                throw "Package file does not match the build: $file"
-            }
+        $stream = $archive.Entries[0].Open()
+        try { $hash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
+        finally { $stream.Dispose() }
+        if ($hash -ne (Get-FileHash -LiteralPath (Join-Path $root $file) -Algorithm SHA256).Hash) {
+            throw "Package file does not match the build: $file"
         }
     } finally { $archive.Dispose() }
 }

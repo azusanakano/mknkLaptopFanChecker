@@ -21,6 +21,8 @@ if (-not $Version) { $Version = $guiVersion }
 if ($Version -notmatch '^\d+\.\d+\.\d+$' -or $Version -ne $guiVersion -or $Version -ne $launcherVersion) {
     throw 'The package, launcher and GUI must have the same product version. Rebuild both executables.'
 }
+. (Join-Path $projectRoot 'native-launcher-source/PortableFiles.ps1')
+Assert-PortableResources $projectRoot
 $packageName = "NekoSystem-PCFanChecker-$Version-win64"
 $stage = Join-Path $outputRoot $packageName
 $archive = Join-Path $outputRoot ($packageName + '.zip')
@@ -31,40 +33,14 @@ if (Test-Path -LiteralPath $stage) {
         $existing.Name -ne $packageName -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw 'Unexpected release staging directory.'
     }
-    Remove-Item -LiteralPath $existing.FullName -Recurse -Force
 }
-if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
-$files = @(
-    'mknkLaptopFanChecker.exe', 'app.ico', 'README.md', 'RELEASE_NOTES.md',
-    'LICENSE.txt', 'NATIVE_COMPONENTS.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md'
-)
-foreach ($file in $files) {
-    Copy-Item (Join-Path $projectRoot $file) (Join-Path $stage $file) -Force
-}
-# Reports may contain device details. Only ship the application and its runtime dependencies.
-$runtimeStage = New-Item -ItemType Directory -Path (Join-Path $stage 'runtime')
-$runtimeFiles = @('mknkLaptopFanChecker.exe', 'mknkLaptopFanChecker.exe.config', 'PawnIO_setup.exe',
-    'IntelMCHBAR.bin', 'LibreHardwareMonitorLib.xml')
-Get-ChildItem -LiteralPath (Join-Path $projectRoot 'runtime') -File |
-    Where-Object { $_.Extension -eq '.dll' -or $_.Name -in $runtimeFiles } |
-    Copy-Item -Destination $runtimeStage.FullName
-Copy-Item (Join-Path $projectRoot 'licenses') (Join-Path $stage 'licenses') -Recurse -Force
-Copy-Item (Join-Path $projectRoot 'resources') (Join-Path $stage 'resources') -Recurse -Force
-
-$checksumPath = Join-Path $stage 'CHECKSUMS.txt'
-$stageLength = $stage.Length + 1
-Get-ChildItem $stage -File -Recurse |
-    Where-Object { $_.FullName -ne $checksumPath } |
-    Sort-Object FullName |
-    ForEach-Object {
-        $relative = $_.FullName.Substring($stageLength).Replace('\', '/')
-        $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-        "$hash  $relative"
-    } | Set-Content $checksumPath -Encoding ascii
-
-Compress-Archive -Path $stage -DestinationPath $archive -CompressionLevel Optimal
+# The stage might contain a user's reports. Never delete or archive the directory.
+$exe = Join-Path $stage 'mknkLaptopFanChecker.exe'
+Copy-Item -LiteralPath (Join-Path $projectRoot 'mknkLaptopFanChecker.exe') -Destination $exe -Force
+Compress-Archive -LiteralPath $exe -DestinationPath $archive -CompressionLevel Optimal -Force
 $zipHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
 "$zipHash  $packageName.zip" | Set-Content -LiteralPath ($archive + '.sha256') -Encoding ascii
+Write-Host "Portable EXE: $exe"
 Write-Host "Created: $archive"

@@ -20,11 +20,20 @@ namespace Mknk.LaptopFanChecker
         [STAThread]
         private static void Main(string[] args)
         {
+            const string hostVariable = "MKNK_FAN_PORTABLE_EXE";
+            AppPaths.Initialize(Environment.GetEnvironmentVariable(hostVariable));
+            Environment.SetEnvironmentVariable(hostVariable, null);
             bool demo = args.Any(a => String.Equals(a, "--demo", StringComparison.OrdinalIgnoreCase));
             bool monitor = args.Any(a => String.Equals(a, "--monitor", StringComparison.OrdinalIgnoreCase));
             if (!demo && !Environment.Is64BitOperatingSystem)
             {
                 MessageBox.Show("この版は64bit版 Windows 10/11 専用です。", "mknkLaptopFanChecker", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            if (!demo && !SensorDriverManager.IsProcessElevated())
+            {
+                MessageBox.Show("センサーの利用には管理者権限が必要です。配布用EXEから起動してください。",
+                    "mknkLaptopFanChecker", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
             bool created;

@@ -37,6 +37,7 @@ internal static class EvaluatorTests
             CpuTopologyCounts();
             SmartBoostTests.Run(Assert);
             CoolingCompatibilityTests.Run(Assert);
+            ReviewRegressionTests.Run(Assert);
             DesktopCoolingEvaluation();
             MetricOverlaySettingsRoundTrip();
             SettingsReplacement();
@@ -44,6 +45,7 @@ internal static class EvaluatorTests
             MissingFanBaselineIsNotZero();
             StartupRunCommandUsesNativeLauncher();
             StartupTaskUsesElevatedManagedMonitor();
+            PortablePathsFollowTheLauncher();
             MissingTemperatureDriverDiagnostics();
             ReportUsesLastReading();
             ReportFilesAreGenerated();
@@ -720,6 +722,42 @@ internal static class EvaluatorTests
             xml.Contains("ExecutionTimeLimit") &&
             xml.Contains("ネコシステム &amp; PC") &&
             xml.Contains("InteractiveToken"), "elevated startup task XML");
+    }
+
+    private static void PortablePathsFollowTheLauncher()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "携帯 & PC " + Guid.NewGuid().ToString("N"));
+        // Even a folder literally named "runtime" can contain a renamed, standalone EXE.
+        string folder = Path.Combine(root, "runtime");
+        string portable = Path.Combine(folder, "ファン 検査.exe");
+        string gui = Path.Combine(root, "temporary", "mknkLaptopFanChecker.exe");
+        string originalSettings = AppSettings.SettingsPath;
+        try
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(portable, String.Empty);
+            AppPaths.Initialize(portable);
+            string target = StartupTaskManager.ResolveStartupExecutablePath(gui);
+            Assert(target == portable && StartupTaskManager.BuildRunCommand(target) ==
+                "\"" + portable + "\" --start-monitor-task", "portable watchdog uses the outer EXE");
+            string xml = StartupTaskManager.BuildTaskXml(target, "S-1-5-21-3939");
+            Assert(xml.Contains("ファン 検査.exe") && xml.Contains("--monitor") &&
+                !xml.Contains("temporary"), "portable task never depends on a temporary executable");
+            Assert(AppSettings.SettingsPath == Path.Combine(folder, "mknkLaptopFanChecker-data", "settings.ini"),
+                "portable settings live beside the launcher");
+            Assert(!Directory.Exists(AppSettings.SettingsDirectory), "no portable data directory on startup");
+            new AppSettings { AbsoluteAlertC = 89 }.Save();
+            Assert(AppSettings.Load().AbsoluteAlertC == 89, "portable settings round-trip");
+            string reports = ReportWriter.ResolveReportDirectory();
+            Assert(reports == Path.Combine(folder, "Reports") && Directory.Exists(reports),
+                "portable reports survive runtime cleanup");
+        }
+        finally
+        {
+            AppPaths.Initialize(null);
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+        Assert(AppSettings.SettingsPath == originalSettings, "development GUI retains its previous settings path");
     }
 
     private static void MissingTemperatureDriverDiagnostics()

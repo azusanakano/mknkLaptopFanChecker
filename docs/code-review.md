@@ -16,7 +16,7 @@ git diff --cached --stat
 $files = @(git -c core.quotepath=false ls-files --cached --others --exclude-standard | Sort-Object -Unique)
 $files
 $inventory = foreach ($file in $files) {
-    if ($file -notmatch '\.(cs|csproj|config|ps1|manifest|cpp|rc|ya?ml)$') { continue }
+    if ($file -notmatch '\.(cs|csproj|config|ps1|manifest|cpp|rc|inc|ya?ml)$') { continue }
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { Write-Warning "作業ツリーにないファイル $file"; continue }
     $path = (Resolve-Path -LiteralPath $file).Path
     [pscustomobject]@{
@@ -104,6 +104,8 @@ if ($LASTEXITCODE -ne 0 -or $imports -match 'libc\+\+\.dll|libunwind\.dll') { th
 ./tests/Run-MemoryBoostWindowsTests.ps1
 ./tests/Run-MetricOverlayWindowsTests.ps1
 ./tests/Run-MonitoringWindowsTests.ps1
+./tests/Run-PortableTests.ps1
+./tests/Run-PackagingTests.ps1
 ```
 
 - .NET 8 SDK のある環境では `dotnet run --project tests/EvaluatorTests.csproj -c Release` も実行する。SDKがない場合は代替手段または未確認の範囲を記録する。
@@ -129,7 +131,7 @@ git status --short
 ```
 
 - 版のテストは変更前からの増加、EXE、マニフェスト、文書、ZIP名と中の主要ファイルを照合する。テストが失敗したら、古い実行ファイルの混入、更新漏れ、異なる出力先を調べる。
-- ZIP内の `CHECKSUMS.txt` に対して全ファイルのSHA-256を照合する。一覧にない余分なファイル、重複や欠落、ローカルの設定、レポート、ログ、個人情報がないことを確認する。DLL、ドライバー、ライセンス、アイコンも確認する。
+- ZIP直下に配布用EXEが1個だけあることと、ビルドしたEXEとのSHA-256の一致を確認する。単体起動テストでDLL、ドライバー、ライセンスを含む展開内容を照合する。アイコンも確認し、設定、レポート、ログ、個人情報が混入していないことを確かめる。
 - リポジトリ直下の `CHECKSUMS.txt` は配布用とは別に扱う。実施記録を書き終えた後、自身を除いた対象ファイルの追加・削除とハッシュを反映し、再照合する。未追跡の私物や中間ファイルは含めない。
 - 最終差分と未追跡ファイルを読み、検証後に変更した箇所は再検証する。コミット、タグ、公開は依頼の範囲に従う。
 

@@ -40,9 +40,9 @@ namespace Mknk.LaptopFanChecker
             }
             if (IsTestActive())
                 return;
-            if (_lastSnapshot == null || !_lastSnapshot.HasUsableTemperature)
+            if (_lastSnapshot == null || !_lastSnapshot.HasCompleteTemperature)
             {
-                MessageBox.Show("CPU温度を取得できないため、安全な負荷テストを開始できません。\r\n［温度取得を再検出・修復］を実行し、必要な場合はPCを再起動してください。", "温度センサーが必要です", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("CPU温度の取得が不十分なため、安全な負荷テストを開始できません。\r\n［温度取得を再検出・修復］を実行し、必要な場合はPCを再起動してください。", "温度センサーが必要です", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -68,20 +68,20 @@ namespace Mknk.LaptopFanChecker
             }
 
             // The sensor timer continues to run while the confirmation is open.
-            while (_lastSnapshot != null)
+            while (_lastSnapshot != null && _lastSnapshot.HasCompleteTemperature)
             {
-                WindowsPowerMode? mode = _lastSnapshot.PowerMode;
+                SensorSnapshot shown = _lastSnapshot;
                 DialogResult prepared = MessageBox.Show(
-                    "開始前の確認\r\n\r\n" + PowerMetrics.Preflight(mode, _lastSnapshot.DynamicPl1W) +
+                    "開始前の確認\r\n\r\n" + PowerMetrics.Preflight(shown.PowerMode, shown.DynamicPl1W) +
                     "\r\n\r\n・機種に合った向きで安定した場所へ設置する\r\n・吸気口と排気口を塞がない\r\n・HWiNFO等の他のセンサー監視ソフトを閉じる\r\n・異臭、煙、膨張バッテリーがあるPCでは実行しない\r\n\r\n" +
                     (_demoMode ? "デモ用の測定値で検査を再現します。続行しますか？" : "CPUへ設定した負荷を掛けます。続行しますか？"),
                     "安全確認", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 if (prepared != DialogResult.Yes) return;
-                if (_lastSnapshot == null || !_lastSnapshot.HasUsableTemperature || _lastSnapshot.PowerMode == mode) break;
+                if (!PowerMetrics.RequiresReconfirmation(shown, _lastSnapshot)) break;
             }
 
             // Modal confirmations keep the sensor timer running. Recheck its latest result.
-            if (_closing || !_timer.Enabled || _lastSnapshot == null || !_lastSnapshot.HasUsableTemperature ||
+            if (_closing || !_timer.Enabled || _lastSnapshot == null || !_lastSnapshot.HasCompleteTemperature ||
                 (directTemperatureConfirmed && !_lastSnapshot.TemperatureIsCpuDirect))
             {
                 _statusLabel.Text = "温度センサーが変化したため開始できません。再検出後にやり直してください。";
@@ -174,7 +174,7 @@ namespace Mknk.LaptopFanChecker
 
             if (phase == TestPhase.Complete)
                 _trayIcon.ShowBalloonTip(5000, "CPUファンテスト完了", _evaluation.Verdict, ToToolTipIcon(_evaluation.Level));
-            else if (phase == TestPhase.SamplingInterrupted)
+            else if (phase == TestPhase.SamplingInterrupted || phase == TestPhase.TemperatureIncomplete)
                 _trayIcon.ShowBalloonTip(5000, _evaluation.Verdict, _evaluation.RecommendedAction, ToolTipIcon.Warning);
             else if (phase == TestPhase.SafetyStop)
             {
